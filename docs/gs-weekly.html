@@ -1717,9 +1717,15 @@ function filterDailyByWeek(dailyArr, weekKey) {
 function sumArr(arr) { return arr.reduce((a,b) => a + (b||0), 0); }
 
 // 동기간: db_aggregated.json의 yoy_adjusted 에서 진짜 동기간 OTB 조회
+// 전년 블록 = 최신(올해) 블록의 전년. 기준일이 '전년 같은 날'인 블록 하나만 쓴다.
+//   투숙월의 연도로 블록을 고르면 익년 1월 뷰(전년월=올해 1월)가 올해 블록(=마감 전체)을 읽어
+//   전년 동기간에 마감 전체가 들어간다. 전년 블록에는 익년 투숙분(기준일까지 예약분)도 들어 있다.
+function lyBlockYear() {
+  const ys = Object.keys(DB_DATA.yoy_adjusted || {}).map(Number).filter(Boolean);
+  return ys.length ? String(Math.max(...ys) - 1) : '';
+}
 function getYoYAdjustedSegment(seg, monthKey) {
-  const yearStr = monthKey.slice(0, 4);
-  return DB_DATA.yoy_adjusted?.[yearStr]?.by_segment?.[seg]?.[monthKey]?.booking_rn || 0;
+  return DB_DATA.yoy_adjusted?.[lyBlockYear()]?.by_segment?.[seg]?.[monthKey]?.booking_rn || 0;
 }
 function getYoYAdjustedChannel(ch, monthKey) {
   // 채널별 동기간은 by_property_segment에서 합산 필요 → 세그먼트 비율 적용
@@ -1980,7 +1986,7 @@ function buildMonthTable(tableId, monthNum, yearMonth, lastYearMonth, weekKey) {
   const totalLast = lastData['OTA'] + lastData['G-OTA'] + lastData['Inbound'];
 
   const spLabel = isSamePeriod ? '동기간' : '마감';
-  const lyYear = lastYearMonth.slice(0,4);
+  const lyYear = lyBlockYear();
   const spBaseDate = DB_DATA.yoy_adjusted?.[lyYear]?.base_date || '';
   const spTag = isSamePeriod && spBaseDate ? `<span style="font-size:0.7em;color:var(--info);font-weight:normal;"> (${lyYear}.${spBaseDate.slice(0,2)}.${spBaseDate.slice(2)} 기준)</span>` : '';
   let html = `<thead>
@@ -2274,7 +2280,7 @@ function buildCharts(monthNum, yearMonth, lastYearMonth) {
       datasets: [
         { label: '목표', data: segs.map(s => getSegmentBudget(monthNum, s, kYear)), backgroundColor: 'rgba(168,172,179,0.4)', borderRadius: 4 },
         { label: 'OTB', data: segs.map(s => getSegmentOTB(s, yearMonth)), backgroundColor: segs.map(s => CHART_COLORS[s]), borderRadius: 4 },
-        { label: '전년(동기간)', data: segs.map(s => getSegmentOTB(s, lastYearMonth)), backgroundColor: 'rgba(255,255,255,0.15)', borderRadius: 4 },
+        { label: '전년(동기간)', data: segs.map(s => getYoYAdjustedSegment(s, lastYearMonth)), backgroundColor: 'rgba(255,255,255,0.15)', borderRadius: 4 },
       ]
     },
     options: {
@@ -2317,7 +2323,7 @@ function buildCharts(monthNum, yearMonth, lastYearMonth) {
   destroyChart('yoy');
   const yoyData = segs.map(seg => {
     const cur = getSegmentOTB(seg, yearMonth);
-    const last = getSegmentOTB(seg, lastYearMonth);
+    const last = getYoYAdjustedSegment(seg, lastYearMonth);
     return last ? ((cur - last) / last * 100) : 0;
   });
   charts['yoy'] = new Chart(document.getElementById('chart-yoy'), {

@@ -534,7 +534,7 @@ def parse_and_aggregate(filepath, file_type, agg, min_month=None, max_month=None
     return 0
 
 
-def parse_yoy_adjustments(filepath, base_date_str, adj_by_month, adj_by_prop, adj_by_segment=None, adj_by_prop_seg=None, adj_by_channel_seg=None, adj_by_prop_channel_seg=None):
+def parse_yoy_adjustments(filepath, base_date_str, adj_by_month, adj_by_prop, adj_by_segment=None, adj_by_prop_seg=None, adj_by_channel_seg=None, adj_by_prop_channel_seg=None, stay_prefix=None):
     """28/44 취소파일에서 동기간 보정값 추출 (OTB 세그먼트 기준).
 
     조건: 최초입력일자(col27) ≤ base_date_str AND 취소일자(col33) > base_date_str
@@ -608,6 +608,9 @@ def parse_yoy_adjustments(filepath, base_date_str, adj_by_month, adj_by_prop, ad
                             if len(sell_date) < 6:
                                 continue
                         stay_month = sell_date[:6]
+                        # 연도 경계: 익년 폴더는 익년 투숙월만 (전년 폴더와 중복 방지)
+                        if stay_prefix and not stay_month.startswith(stay_prefix):
+                            continue
 
                         # 수량
                         rooms_str = parts[idx_rooms].strip()  if idx_rooms >= 0 and idx_rooms < plen else ''
@@ -649,7 +652,7 @@ def parse_yoy_adjustments(filepath, base_date_str, adj_by_month, adj_by_prop, ad
     return 0
 
 
-def parse_yoy_bookings(filepath, base_date_str, orig_by_prop, orig_by_seg, orig_by_prop_seg=None, orig_by_channel_seg=None, orig_by_prop_channel_seg=None):
+def parse_yoy_bookings(filepath, base_date_str, orig_by_prop, orig_by_seg, orig_by_prop_seg=None, orig_by_channel_seg=None, orig_by_prop_channel_seg=None, stay_prefix=None):
     """27/43 예약파일에서 최초입력일자 ≤ base_date인 레코드만 집계.
 
     동기간 OTB 산출을 위해 기준일 이전에 생성된 예약만 카운트.
@@ -738,6 +741,9 @@ def parse_yoy_bookings(filepath, base_date_str, orig_by_prop, orig_by_seg, orig_
                             if len(sell_date) < 6:
                                 continue
                         stay_month = sell_date[:6]
+                        # 연도 경계: 익년 폴더는 익년 투숙월만 (전년 폴더와 중복 방지)
+                        if stay_prefix and not stay_month.startswith(stay_prefix):
+                            continue
 
                         # 수량
                         rooms_str = parts[idx_rooms].strip()  if idx_rooms >= 0 and idx_rooms < plen else ''
@@ -1649,7 +1655,7 @@ def main():
     logger.info("\n동기간 계산 중 (22~26년)...")
     # 기준일 = 어제 (GS 시스템은 당일 아침 생성 → 전일까지 데이터 반영)
     yesterday = datetime.now() - timedelta(days=1)
-    HISTORICAL_YEARS = ["2022", "2023", "2024", "2025", "2026"]
+    HISTORICAL_YEARS = [str(y) for y in range(2022, yesterday.year + 1)]
     yoy_adjusted = {}
 
     for year in HISTORICAL_YEARS:
@@ -1677,6 +1683,17 @@ def main():
         for fpath in cancel_files:
             parse_yoy_adjustments(str(fpath), base_date_str, adj_by_month, adj_by_prop, adj_by_segment, adj_by_prop_seg, adj_by_channel_seg, adj_by_prop_channel_seg)
 
+        # 연도 경계(익년 투숙분): 전년 블록은 익년 폴더도 같은 기준일로 읽는다.
+        #   예) 2027-01 투숙의 전년 동기간 = 2026-01 투숙 중 2025 기준일까지 예약된 분 → 2026 폴더에 있음.
+        #   이게 없으면 화면이 1월 전년 동기간에 전년 1월 '마감 전체'를 표시한다.
+        next_year = str(int_year + 1)
+        is_ly_block = (int_year == yesterday.year - 1)
+        if is_ly_block:
+            for fpath in [fp for fp in txt_files
+                          if fp.parent.name == next_year
+                          and detect_file_type(fp.name) in ("28", "44")]:
+                parse_yoy_adjustments(str(fpath), base_date_str, adj_by_month, adj_by_prop, adj_by_segment, adj_by_prop_seg, adj_by_channel_seg, adj_by_prop_channel_seg, stay_prefix=next_year)
+
         # 해당 연도의 27/43 예약파일에서 최초입력일자 ≤ base_date인 건만 집계
         orig_by_prop_month = defaultdict(lambda: defaultdict(lambda: {'rn': 0, 'rev': 0}))
         orig_by_seg_month  = defaultdict(lambda: defaultdict(lambda: {'rn': 0, 'rev': 0}))
@@ -1693,6 +1710,16 @@ def main():
                                                     orig_by_prop_seg_month,
                                                     orig_by_channel_seg_month,
                                                     orig_by_prop_channel_seg_month)
+        if is_ly_block:
+            for fpath in [fp for fp in txt_files
+                          if fp.parent.name == next_year
+                          and detect_file_type(fp.name) in ("27", "43")]:
+                total_booking_ok += parse_yoy_bookings(str(fpath), base_date_str,
+                                                        orig_by_prop_month, orig_by_seg_month,
+                                                        orig_by_prop_seg_month,
+                                                        orig_by_channel_seg_month,
+                                                        orig_by_prop_channel_seg_month,
+                                                        stay_prefix=next_year)
         logger.info(f"  {year}년 기준일 이전 예약: {total_booking_ok:,}건")
 
         # by_month (전체 사업장 합산)
@@ -1837,6 +1864,7 @@ def main():
         yoy_adjusted[year] = {
             'base_date':      base_mmdd,
             'base_date_full': base_date_str,
+            'includes_next_year': bool(is_ly_block),
             'by_month':       by_month,
             'by_property':    by_property,
             'by_segment':     by_segment,
