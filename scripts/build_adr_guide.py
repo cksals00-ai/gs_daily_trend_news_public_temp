@@ -288,7 +288,9 @@ def _clamp(x, lo, hi):
 
 
 MIN_N = 100          # 요금 수준 비율을 사업장 단위로 쓰기 위한 최소 객실수 — 미만이면 선택 전체 값
-PRICE_RANGE = (0.85, 1.2)
+# 요금 수준 = 올해 온북 ADR ÷ 작년 같은 시점 ADR, 1.0~1.2배 (올리는 쪽만).
+#   과거 검증: 올해가 작년보다 낮을 때(0.95 미만) 낮춰 반영하면 마감 ADR을 7% 과소 → 1.0 하한이 가장 정확(4.1%)
+PRICE_RANGE = (1.0, 1.2)
 # 남은 판매 물량 = 작년 같은 시점 이후 판매량 그대로(올해 속도 배수 없음).
 #   과거 검증(scripts/backtest_forecast.py, 2024~2026 10,288건): 속도 배수 방식 오차 14.8~21.9% vs 그대로 더하기 8.0~10.6%
 # 가격 반응(ADR 1% 변화 → 남은 판매 객실 −ε%): 과거 추정, 사업장 시뮬에서만 사용(페이지)
@@ -409,6 +411,41 @@ def guide_calc(month_node, props, segs):
     return out
 
 
+def forecast_rule(cur, lys, lyf, rm=None):
+    """예상 마감 정본 규칙(페이지 booking-trend.html gsnFcst와 동일). cur/lys/lyf = [객실, 매출], rm = RM 예상 객실|None.
+      작년흐름 = 올해 온북 + (작년 마감 − 작년 같은 시점 온북)
+      예상 객실 = (RM + 작년흐름) ÷ 2 · RM 없으면 작년흐름 · 작년 자료 없으면 RM · 둘 다 없으면 None(목표로 채우지 않음)
+      남은 판매 ADR = 작년 이 시점 이후 ADR × 요금 수준(올해 온북 ADR ÷ 작년 같은 시점 ADR, 1.0~1.2)
+      예상 매출 = 온북 매출 + (예상 객실 − 온북) × 남은 판매 ADR · 예상 마감 ADR = 예상 매출 ÷ 예상 객실
+    과거 검증(2024~2026, GS 전체): 객실 오차 1~30일 전 7.6% · 31~60일 전 9.5%, 마감 ADR 오차 4.5% · 6.5%."""
+    has_ly = bool(lys and lyf and lys[0] > 0 and lyf[0] > 0)
+    add = cur[0] + (lyf[0] - lys[0]) if has_ly else None
+    rmv = rm if (rm is not None and rm > 0) else None
+    if rmv is not None and add is not None:
+        rn, src = (rmv + add) / 2, 'mix'
+    elif add is not None:
+        rn, src = add, 'ly'
+    elif rmv is not None:
+        rn, src = rmv, 'rm'
+    else:
+        return None
+    ly_pick, f, pick_adr = None, 1.0, None
+    if has_ly:
+        pr, pv, lyf_adr = lyf[0] - lys[0], lyf[1] - lys[1], lyf[1] / lyf[0]
+        ly_pick = pv / pr if pr >= 30 else lyf_adr
+        if not (0.33 * lyf_adr <= ly_pick <= 3 * lyf_adr):
+            ly_pick = lyf_adr
+        if cur[0] > 0 and lys[1] > 0:
+            f = _clamp((cur[1] / cur[0]) / (lys[1] / lys[0]), *PRICE_RANGE)
+        pick_adr = ly_pick * f
+    elif cur[0] > 0:
+        pick_adr = cur[1] / cur[0]
+    pick = rn - cur[0]
+    rev = cur[1] + pick * (pick_adr or 0)
+    return {'rn': rn, 'rev': rev, 'adr': rev / rn if rn > 0 else None, 'add': add, 'rm': rmv, 'src': src,
+            'pick': pick, 'pick_adr': pick_adr, 'ly_pick_adr': ly_pick, 'f': f}
+
+
 def sim_pickup(base_rn, base_adr, adr, eps, cap=None):
     """가격 반응: 기준(가이드 ADR에서의 예상 추가 판매) → 설정 ADR에서의 예상 추가 판매. 빈 객실 한도."""
     if not base_rn or not base_adr or not adr or base_rn <= 0:
@@ -486,6 +523,12 @@ def main():
     ap.add_argument('--out', default=str(OUT))
     a = ap.parse_args()
     doc = build(a.daily, a.raw)
+    # 회귀 방지: 예약 원천(data/raw_db)이 없는 곳(예: 저장소 자동 실행 서버)에서 돌면 세그 자료가 전부 비는데,
+    # 그걸로 기존 파일을 덮으면 라이브 가이드가 '자료 부족'이 된다(2026-11-27 11:35~ 사고) → 세그 자료가 없으면 저장하지 않음.
+    n_seg = sum(1 for node in doc['months'].values() for p in node['props'].values() if p.get('seg'))
+    if n_seg == 0:
+        print('⚠ 예약 원천(raw_db) 세그 자료 0건 — adr_guide.json 저장 안 함(기존 유지)', file=sys.stderr)
+        sys.exit(0)
     Path(a.out).write_text(json.dumps(doc, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     print(f"✓ {a.out} — 기준일 {doc['meta']['ty_asof']} (작년 {doc['meta']['ly_asof']}) · 월 {doc['meta']['months']}")
     allp = None

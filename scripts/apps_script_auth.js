@@ -269,7 +269,9 @@ function handleLogin_(body) {
     return err_('email/password 또는 google_id_token 이 필요합니다.', 'bad_request');
   }
 
-  updateLastLogin_(sh, user._row);
+  // 최근 로그인 시각 기록은 부가 정보 — 시트 쓰기가 막혀도(저장공간 초과·권한 변경) 로그인은 통과시킨다.
+  // 시트 쓰기는 실행이 끝날 때 몰아서 반영되므로 flush()로 여기서 실패를 잡아야 응답이 깨지지 않는다(2026-11-27 로그인 장애).
+  try { updateLastLogin_(sh, user._row); SpreadsheetApp.flush(); } catch (e) { /* 기록 생략 */ }
 
   const payload = {
     email: user.email,
@@ -448,7 +450,8 @@ function handleLogVisit_(body) {
   const tz = 'Asia/Seoul';
   const ts = Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm:ss');
   const date = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
-  getVisitLogSheet_().appendRow([ts, date, page, uid, role, ref]);
+  try { getVisitLogSheet_().appendRow([ts, date, page, uid, role, ref]); SpreadsheetApp.flush(); }
+  catch (e) { return ok_({ logged: false }); }   // 기록 실패는 무시(페이지 동작과 무관)
   return ok_({ logged: true });
 }
 

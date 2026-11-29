@@ -71,6 +71,30 @@ class Guide(unittest.TestCase):
         self.assertEqual(g.sim_pickup(1000, 200_000, 100_000, -0.8, cap=1200), 1200)      # 빈 객실 한도
         self.assertEqual(g.sim_pickup(1000, 200_000, 150_000, 0.0), 1000)                 # 반응 없음(인바운드)
 
+    def test_forecast_rule(self):
+        cur, lys, lyf = [1000, 300_000_000], [1200, 288_000_000], [10000, 2_200_000_000]
+        r = g.forecast_rule(cur, lys, lyf, rm=9000)
+        add = 1000 + (10000 - 1200)                            # 작년흐름 = 온북 + 작년 이 시점 이후 판매
+        self.assertEqual(r['add'], add)
+        self.assertEqual(r['src'], 'mix')
+        self.assertAlmostEqual(r['rn'], (9000 + add) / 2)       # (RM + 작년흐름) ÷ 2
+        ly_pick = (2_200_000_000 - 288_000_000) / 8800
+        self.assertAlmostEqual(r['ly_pick_adr'], ly_pick)
+        self.assertAlmostEqual(r['f'], 1.2)                     # 300천 ÷ 240천 = 1.25 → 상한 1.2
+        self.assertAlmostEqual(r['pick_adr'], ly_pick * 1.2)
+        rev = 300_000_000 + (r['rn'] - 1000) * ly_pick * 1.2   # 온북 매출 + 남은 판매 객실 × 남은 판매 ADR
+        self.assertAlmostEqual(r['rev'], rev, places=3)
+        self.assertAlmostEqual(r['adr'], rev / r['rn'], places=6)
+        # 올해 온북 ADR이 작년 같은 시점보다 낮으면 낮춰 반영하지 않음(하한 1.0)
+        r2 = g.forecast_rule([1000, 200_000_000], lys, lyf)
+        self.assertEqual(r2['f'], 1.0)
+        self.assertEqual(r2['src'], 'ly')
+        self.assertAlmostEqual(r2['rn'], add)
+        # 작년 자료 없으면 RM, 둘 다 없으면 없음(목표로 채우지 않음)
+        r3 = g.forecast_rule(cur, [0, 0], [0, 0], rm=9000)
+        self.assertEqual((r3['src'], r3['rn'], r3['pick_adr']), ('rm', 9000, 300_000))
+        self.assertIsNone(g.forecast_rule(cur, [0, 0], [0, 0], rm=None))
+
     def test_no_same_period_or_inventory_fallback(self):
         n = node()
         n['props']['07.델피노']['seg']['OTA']['lys'] = {}
