@@ -163,6 +163,11 @@ else
   log "    ⚠ crawler venv/스크립트 없음 — 스킵 (기존 competitor_analysis.json 유지)"
 fi
 
+# ── [6.6] 경쟁사 패키지 파서 (경쟁사 가격 CSV 객실명 → competitor_packages.json) ──
+#   상품상세(product-detail) SEC9·SEC10 '경쟁 참고' 열이 읽는다. 전 기간 CSV 약 1분.
+#   CSV가 없으면 스크립트가 저장하지 않고 종료(기존 유지) → best-effort.
+run_crawl "competitor_packages" "scripts/parse_competitor_packages.py"
+
 # ── [6.7] 기획전 시트 동기화 (구글시트 published CSV 직접 fetch — Chrome 불필요) ──
 #   "GS 채널 판매 보고" publish-to-web 시트를 urllib로 직접 받아
 #   기획전 패키지코드(86XXXXXX)·이벤트를 docs/data/campaign_data.json 에 동기화.
