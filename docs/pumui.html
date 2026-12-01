@@ -275,17 +275,24 @@ const PROPERTIES = [
 
 const GS_SEGMENTS = ['OTA','G-OTA','Inbound'];
 const ALL_SEGMENTS = ['OTA','G-OTA','Inbound','D멤버스','FIT','GSA','H/U','네트웍스 일반단체','단체COMP','법인주중(회원사)','비회원COMP','연간계약사','인바운드COMP','일반단체','임차','자사 패키지','제휴사PKG','학생단체','할인권 예약부일반','회원PKG'];
-let AVAIL_MONTHS = []; // months we have RM data for — derived from rm_fcst.json at load ([{y,m,key,k6}])
+let AVAIL_MONTHS = []; // 품의 작성 가능한 달 = RM 보고서 월 + 사업장 현황(Booking Status) 월, 당월부터 ([{y,m,key,k6}])
 // rm_fcst.json._months_covered (["2026-06",…,"2027-01"]) → [{y:2026,m:6,key:'2026-06'},…,{y:2027,m:1,key:'2027-01'}].
 // 연도 경계(12월→익년 1월)를 넘겨도 월 번호만 남기지 않고 YYYY-MM을 보존한다(이전엔 '1'로 접혀 2026-01 데이터를 읽는 오류). Fallback: scan properties keys.
-function deriveAvailMonths(fcst){
-  if(!fcst) return [];
-  let yms = Array.isArray(fcst._months_covered) ? fcst._months_covered.slice() : [];
-  if(!yms.length){
-    const set = new Set();
-    Object.values(fcst.properties||{}).forEach(p=>Object.keys(p).forEach(k=>set.add(k)));
-    yms = [...set];
+// bs(사업장 현황 Booking Status)의 월도 합침 → RM 보고서에 아직 없는 달(예: 2027년 2월)도 목표·온북으로 작성 가능.
+let RM_MONTHS = new Set(); // RM 보고서가 다루는 달('YYYY-MM') — 이 밖의 달은 FCST를 비움
+function deriveAvailMonths(fcst, bs){
+  let yms = [];
+  if(fcst){
+    yms = Array.isArray(fcst._months_covered) ? fcst._months_covered.slice() : [];
+    if(!yms.length){
+      const set = new Set();
+      Object.values(fcst.properties||{}).forEach(p=>Object.keys(p).forEach(k=>set.add(k)));
+      yms = [...set];
+    }
   }
+  RM_MONTHS = new Set(yms.map(v=>{const mo=_mo(v); return mo?mo.key:null;}).filter(Boolean));
+  const bsTotal = bs && bs.properties && (bs.properties.Total || Object.values(bs.properties)[0]);
+  if(bsTotal && bsTotal.months) Object.keys(bsTotal.months).forEach(k=>yms.push(k));
   const out = [], seen = new Set();
   yms.forEach(ym=>{
     const mo = _mo(ym);
@@ -349,7 +356,7 @@ async function loadData(){
 
 function initUI(){
   // 품의는 당월부터만 작성 → 기준일(OTB 산출일)이 속한 달 이후만 노출 (예: 11/26 기준 → 11월·12월·2027년 1월)
-  const _allMonths = deriveAvailMonths(DATA.fcst);
+  const _allMonths = deriveAvailMonths(DATA.fcst, DATA.bs);
   const _bd = (DATA.otb && DATA.otb.meta && DATA.otb.meta.baseDate) || new Date().toISOString().slice(0,10);
   const _curKey = String(_bd).slice(0,7);
   AVAIL_MONTHS = _allMonths.filter(mo=>mo.key>=_curKey);
@@ -375,7 +382,7 @@ function initUI(){
     chip.className='chip';
     chip.textContent=monthLabel(mo);
     chip.dataset.month=mo.key; // 'YYYY-MM'
-    chip.title=mo.key;
+    chip.title=RM_MONTHS.has(mo.key) ? mo.key : mo.key+' — RM 전망 미발표: 목표=사업계획, FCST 칸 비움';
     chip.addEventListener('click',()=>{
       if(selectedMonths.has(mo.key)) selectedMonths.delete(mo.key); else selectedMonths.add(mo.key);
       chip.classList.toggle('active',selectedMonths.has(mo.key));
@@ -491,6 +498,15 @@ function getRmTotal(month){
   const mo = _mo(month); if(!mo) return null;
   return DATA.fcst.total[mo.key] || null;
 }
+// 사업계획 세그별 목표(otb_data allMonthsByYear[연][월].byPropertySegment) — RM 보고서에 없는 달의 GS 목표용.
+// 2027-01 기준 RM Budget과 23개 사업장×3세그(69칸) 모두 같은 값임을 확인.
+function getPlanSegs(otbName, month, segs){
+  if(!DATA.otb) return [];
+  const mo = _mo(month); if(!mo) return [];
+  const blk = ((DATA.otb.allMonthsByYear||{})[String(mo.y)]||{})[String(mo.m)];
+  const bps = blk && blk.byPropertySegment; if(!bps) return [];
+  return segs.map(s=>(bps[s]||[]).find(r=>r.name===otbName)).filter(r=>r && r.rns_budget!=null);
+}
 
 // daily_booking.json months_detail의 연도 보정: 파일의 year 필드는 고정값(1·2월도 전년으로 기재)이라 신뢰하지 않고,
 // 리포트 기준일 연도 + "첫 월보다 작은 월 번호는 익년" 규칙으로 산출([11,12,1,2] → 2026,2026,2027,2027).
@@ -582,6 +598,7 @@ function generateTables(){
 
     let t_fcst_rev_k=0;
     let t_bud_adr_rn=0;
+    let rm_hit=0; // 이 달 RM 자료가 있는 사업장 수 — 0이면 FCST 칸을 비움(목표를 예상으로 쓰지 않음)
     selPropsArr.forEach(p=>{
       // 전체 RNs/OCC: Booking Status (daily_booking.json)
       const bsx = getBookingStatus(p, month);
@@ -596,7 +613,14 @@ function generateTables(){
       }
       // 전체 Budget REV/FCST RN/FCST REV: Revenue Meeting (rm_fcst.json)
       const rm = getRmFcst(p.otb, month);
+      if(!rm && bsx && bsx.budget && bsx.budget.rn>0){
+        // RM 보고서에 없는 달(예: 2027년 2월): 전체 목표 매출·ADR = 사업장 현황 목표(2027-01 기준 RM 목표와 23개 사업장 모두 일치)
+        t_bud_rev += bsx.budget.rev_k||0;              // 천원
+        t_bud_adr_w += (bsx.budget.rev_k||0)*1000;     // ADR(원)×RN = 매출(원)
+        t_bud_adr_rn += bsx.budget.rn;
+      }
       if(rm){
+        rm_hit++;
         t_bud_rev += (rm.rm_budget_rev_mil||0)*1000; // 백만→천원
         t_fcst_rn += rm.rm_fcst_rn||0;
         t_fcst_rev_k += (rm.rm_fcst_rev_mil||0)*1000; // 백만→천원
@@ -633,12 +657,20 @@ function generateTables(){
       const rmSegs = (rm && rm.segments) ? segsArr.map(s=>rm.segments[s]).filter(Boolean) : [];
       const hasSegBud  = rmSegs.some(s=>s.rm_budget_rn!=null);
       const hasSegFcst = rmSegs.some(s=>s.rm_fcst_rn!=null);
+      const planSegs = rm ? [] : getPlanSegs(p.otb, month, segsArr);
       if(hasSegBud || hasSegFcst){
         if(hasSegBud)  gs_bud_rn  += rmSegs.reduce((a,s)=>a+(s.rm_budget_rn||0),0);
         if(hasSegFcst) gs_fcst_rn += rmSegs.reduce((a,s)=>a+(s.rm_fcst_rn||0),0);
         // 한쪽만 RM에 있으면 나머지는 기존 방식으로 보완
         if(!hasSegBud && yoy)  gs_bud_rn  += (gs && yoy.act_rn) ? Math.round((yoy.bud_rn||0)*gs.rn/yoy.act_rn) : (yoy.bud_rn||0);
         if(!hasSegFcst && yoy) gs_fcst_rn += (gs && yoy.act_rn) ? Math.round((yoy.rns_fcst||0)*gs.rn/yoy.act_rn) : (yoy.rns_fcst||0);
+      } else if(planSegs.length){
+        // RM 미발표 달: GS 목표 = 사업계획 세그별 목표 그대로 합산(비율 안분 안 함). FCST는 비움.
+        planSegs.forEach(s=>{
+          gs_bud_rn += s.rns_budget||0;
+          gs_seg_bud_rn += s.rns_budget||0;
+          gs_seg_bud_rev_k += (s.rev_budget||0)/1000; // 원→천원 (GS 목표 ADR용)
+        });
       } else if(yoy && gs){
         const totalOtb = yoy.act_rn||1;
         const segRatio = gs.rn / totalOtb;
@@ -657,6 +689,7 @@ function generateTables(){
     });
 
     /* ── 전체 계산 ── */
+    const noFcst = rm_hit===0; // RM 전망이 없는 달 → FCST·증감·달성률 칸 비움
     // 총 객실수 역산: total_rooms = bud_rn / (bud_occ/100)
     const t_bud_occ_avg = rm_cnt>0 ? t_bud_occ/rm_cnt : null;
     const t_otb_occ_avg = rm_cnt>0 ? t_otb_occ/rm_cnt : null;
@@ -668,7 +701,7 @@ function generateTables(){
     const t_occ_f_ach = (t_bud_occ_avg&&t_fcst_occ) ? t_fcst_occ/t_bud_occ_avg*100 : null;
     // RNs
     const t_rn_ach = t_bud_rn>0 ? t_otb_rn/t_bud_rn*100 : null;
-    const t_fcst_ach_rn = t_bud_rn>0 ? t_fcst_rn/t_bud_rn*100 : null;
+    const t_fcst_ach_rn = (!noFcst && t_bud_rn>0) ? t_fcst_rn/t_bud_rn*100 : null;
     const t_fcst_diff_rn = t_fcst_rn>0 ? t_fcst_rn - t_bud_rn : null;
     // ADR (원 → 천원). OTB ADR = 사업장 페이지 실제 온북 매출÷객실 (선택 사업장 전부 있을 때). 없으면 목표 ADR로 추정(각주 표시)
     const t_adr_bud = t_bud_adr_rn>0 ? Math.round(t_bud_adr_w/t_bud_adr_rn/1000) : null;
@@ -676,7 +709,7 @@ function generateTables(){
     const t_adr_otb = t_otb_real ? Math.round(bs_otb_rev_k/bs_otb_rn) : t_adr_bud;
     const t_adr_ach = (t_adr_bud&&t_adr_otb) ? t_adr_otb/t_adr_bud*100 : null;
     // FCST ADR = FCST REV(천원) / FCST RN (rm_fcst 실제 Forecast 데이터)
-    const t_adr_fcst = (t_fcst_rn>0 && t_fcst_rev_k>0) ? Math.round(t_fcst_rev_k/t_fcst_rn) : t_adr_bud;
+    const t_adr_fcst = noFcst ? null : (t_fcst_rn>0 && t_fcst_rev_k>0) ? Math.round(t_fcst_rev_k/t_fcst_rn) : t_adr_bud;
     const t_adr_f_diff = (t_adr_fcst!=null&&t_adr_bud!=null) ? t_adr_fcst-t_adr_bud : null;
     const t_adr_f_ach = (t_adr_bud&&t_adr_fcst) ? t_adr_fcst/t_adr_bud*100 : null;
     // REV (천원 → 백만원 표시). OTB REV = 사업장 페이지 실제 온북 매출 (없으면 OTB RN × 목표 ADR 추정)
@@ -697,13 +730,13 @@ function generateTables(){
     const gs_occ_f_ach = (gs_occ_bud&&gs_occ_fcst) ? gs_occ_fcst/gs_occ_bud*100 : null;
     // GS RNs
     const gs_rn_ach = gs_bud_rn>0 ? gs_otb_rn/gs_bud_rn*100 : null;
-    const gs_fcst_ach_rn = gs_bud_rn>0 ? gs_fcst_rn/gs_bud_rn*100 : null;
-    const gs_fcst_diff_rn = gs_fcst_rn - gs_bud_rn;
+    const gs_fcst_ach_rn = (!noFcst && gs_bud_rn>0) ? gs_fcst_rn/gs_bud_rn*100 : null;
+    const gs_fcst_diff_rn = noFcst ? null : gs_fcst_rn - gs_bud_rn;
     // GS ADR (천원): rm_fcst 세그먼트 월간 데이터 우선, fallback으로 byProperty 연간
     const gs_adr_otb = gs_otb_rn>0 ? Math.round(gs_otb_rev/gs_otb_rn*1000) : null;
     const gs_adr_bud = gs_seg_bud_rn>0 ? Math.round(gs_seg_bud_rev_k/gs_seg_bud_rn)
                      : (gs_bud_rn_bp>0 ? Math.round(gs_adr_bud_w/gs_bud_rn_bp/1000) : null);
-    const gs_adr_fcst = gs_seg_fcst_rn>0 ? Math.round(gs_seg_fcst_rev_k/gs_seg_fcst_rn) : gs_adr_bud;
+    const gs_adr_fcst = noFcst ? null : gs_seg_fcst_rn>0 ? Math.round(gs_seg_fcst_rev_k/gs_seg_fcst_rn) : gs_adr_bud;
     const gs_adr_ach = (gs_adr_bud&&gs_adr_otb) ? gs_adr_otb/gs_adr_bud*100 : null;
     const gs_adr_f_diff = (gs_adr_fcst!=null&&gs_adr_bud!=null) ? gs_adr_fcst-gs_adr_bud : null;
     const gs_adr_f_ach = (gs_adr_bud&&gs_adr_fcst) ? gs_adr_fcst/gs_adr_bud*100 : null;
@@ -715,13 +748,13 @@ function generateTables(){
     const gs_rev_f_diff = (gs_rev_fcst!=null&&gs_rev_bud!=null) ? gs_rev_fcst-gs_rev_bud : null;
     const gs_rev_f_ach = (gs_rev_bud&&gs_rev_fcst) ? gs_rev_fcst/gs_rev_bud*100 : null;
 
-    return {month: mo.m, year: mo.y, key: mo.key, label: monthLabel(mo),
+    return {month: mo.m, year: mo.y, key: mo.key, label: monthLabel(mo), noFcst,
       t_bud_occ_avg, t_otb_occ_avg, t_occ_ach, t_fcst_occ, t_occ_f_diff, t_occ_f_ach,
-      t_bud_rn, t_otb_rn, t_rn_ach, t_fcst_rn, t_fcst_diff_rn, t_fcst_ach_rn,
+      t_bud_rn, t_otb_rn, t_rn_ach, t_fcst_rn: noFcst ? null : t_fcst_rn, t_fcst_diff_rn, t_fcst_ach_rn,
       t_adr_bud, t_adr_otb, t_adr_ach, t_adr_fcst, t_adr_f_diff, t_adr_f_ach,
       t_rev_bud, t_rev_otb, t_rev_ach, t_rev_fcst, t_rev_f_diff, t_rev_f_ach, t_otb_real,
       gs_occ_bud, gs_occ_otb, gs_occ_ach, gs_occ_fcst, gs_occ_f_diff, gs_occ_f_ach,
-      gs_bud_rn, gs_otb_rn, gs_rn_ach, gs_fcst_rn, gs_fcst_diff_rn, gs_fcst_ach_rn,
+      gs_bud_rn, gs_otb_rn, gs_rn_ach, gs_fcst_rn: noFcst ? null : gs_fcst_rn, gs_fcst_diff_rn, gs_fcst_ach_rn,
       gs_adr_bud, gs_adr_otb, gs_adr_ach, gs_adr_fcst, gs_adr_f_diff, gs_adr_f_ach,
       gs_rev_bud, gs_rev_otb, gs_rev_ach, gs_rev_fcst, gs_rev_f_diff, gs_rev_f_ach};
   });
@@ -802,6 +835,7 @@ function generateTables(){
       </table>
     </div>
     ${monthData.some(d=>!d.t_otb_real)?`<div style="padding:6px 12px;font-size:10.5px;color:var(--ink-faint);">※ ${monthData.filter(d=>!d.t_otb_real).map(d=>d.label).join('·')} 전체 현재OTB의 ADR·REV는 사업장별 실제값이 없어 목표 ADR을 적용한 추정치입니다.</div>`:''}
+    ${monthData.some(d=>d.noFcst)?`<div style="padding:6px 12px;font-size:12px;color:var(--ink);">※ ${monthData.filter(d=>d.noFcst).map(d=>d.label).join('·')}: RM 전망이 아직 없어 FCST·증감·달성률 칸은 비워 둡니다. 목표는 사업계획 값입니다(전체=사업장 현황 목표, GS=세그별 사업계획 목표).</div>`:''}
   </div>`;
 
   output.innerHTML = html;
@@ -1327,7 +1361,13 @@ async function buildPumuiWorkbook(months, yk, fd){
     const RM = ['D','G','J','M','P','S'];
     const GS = ['V','Y','AB','AE','AH','AK'];
     const put6 = (cols, r, vals) => vals.forEach((v,i)=>setV(cols[i]+r, v));
+    // 양식 파일에 든 예시 숫자·수식을 먼저 지운다 — 값이 없는 칸(RM 전망이 없는 달의 FCST, 1개월만 고른 경우의 익월 블록)에
+    // 예시 숫자(FCST 31,239실 등)와 그걸로 계산한 증감·달성률이 그대로 찍히던 문제 방지
+    const clearBlock = base => { for(let r=base; r<base+4; r++) [...RM, ...GS].forEach(c=>{ ws.getCell(c+r).value = null; }); };
     const fillBlock = (m, base) => {
+      clearBlock(base);
+      // 블록 제목 = 실제 월(양식 원본은 두 블록 모두 '(당월)'이라 1월·2월을 고르면 어느 달인지 알 수 없었음)
+      ws.getCell('B'+(base-2)).value = m ? `(${m.month}월)` : null;
       if(!m) return;
       // OCC
       put6(RM, base, [pct(m.t_bud_occ_avg),pct(m.t_otb_occ_avg),pct(m.t_occ_ach),pct(m.t_fcst_occ),pct(m.t_occ_f_diff),pct(m.t_occ_f_ach)]);
@@ -1341,6 +1381,8 @@ async function buildPumuiWorkbook(months, yk, fd){
       // REV (백만)
       put6(RM, base+3, [revU(m.t_rev_bud),revU(m.t_rev_otb),pct(m.t_rev_ach),revU(m.t_rev_fcst),revU(m.t_rev_f_diff),pct(m.t_rev_f_ach)]);
       put6(GS, base+3, [revU(m.gs_rev_bud),revU(m.gs_rev_otb),pct(m.gs_rev_ach),revU(m.gs_rev_fcst),revU(m.gs_rev_f_diff),pct(m.gs_rev_f_ach)]);
+      // RM 전망이 없는 달: FCST·증감·달성률은 '—' (목표를 예상치로 채우지 않음)
+      if(m.noFcst) for(let r=base; r<base+4; r++) [3,4,5].forEach(i=>{ ws.getCell(RM[i]+r).value='—'; ws.getCell(GS[i]+r).value='—'; });
     };
     fillBlock(months[0], 12);
     fillBlock(months[1], 18);
