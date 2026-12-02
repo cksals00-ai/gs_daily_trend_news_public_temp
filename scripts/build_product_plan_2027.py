@@ -350,12 +350,26 @@ def web_by_campaign(cube, ga4_items, min_year=2024):
     return out
 
 
+def plan_problems(out):
+    """저장 전 가드 → 문제 목록(빈 목록이면 저장). 후보 0건이거나 2027 예산·2026 실적을 못 읽으면
+    목표 열(growth)이 조용히 1.0으로 틀어지므로 기존 산출물을 유지한다."""
+    m, probs = out['meta'], []
+    if not out.get('rows'):
+        probs.append('후보 0건')
+    if not m.get('budget27_props'):
+        probs.append('2027 예산 사업장 0개(로드 실패)')
+    if not m.get('actual26_props'):
+        probs.append('2026 실적 사업장 0개(db_aggregated 없음)')
+    return probs
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--cube', default=str(ROOT / 'docs' / 'data' / 'product_cube.json'))
     ap.add_argument('--agg', default=str(ROOT / 'data' / 'db_aggregated.json'))
     ap.add_argument('--ga4', default=str(ROOT / 'docs' / 'data' / 'ga4_items.json'))
     ap.add_argument('--out', default=str(ROOT / 'docs' / 'data' / 'product_plan_2027.json'))
+    ap.add_argument('--force', action='store_true', help='저장 전 가드(후보 0건·예산/실적 로드 실패) 무시')
     a = ap.parse_args()
     cube = json.loads(Path(a.cube).read_text(encoding='utf-8'))
     base_ym = (cube['meta'].get('base_date') or '2026-11-25').replace('-', '')[:6]
@@ -376,6 +390,9 @@ def main():
                     'label': '대외비·관리자용 · 목표 열은 추정'},
            'props': [p['display'] for p in cube['dims']['properties']],
            'months': [f'2027{m:02d}' for m in range(1, 13)], 'rows': rows, 'composition': comp, 'web_by_campaign': webc}
+    probs = plan_problems(out)
+    if probs and not a.force:
+        sys.exit('⛔ 저장 안 함(기존 산출물 유지): ' + ' / '.join(probs))
     Path(a.out).write_text(json.dumps(out, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     print(f"rows={len(rows)} budget27 props={len(budget27)} actual26 props={len(actual26)} ga4 items={len(ga4_items)} → {a.out} ({os.path.getsize(a.out)/1e6:.1f}MB)")
     print('top5:', [(r['prop'], r['campaign'][:28], r['plan']['target_rn'], r['plan']['weekday_rev'] // 1_000_000) for r in rows[:5]])

@@ -134,6 +134,15 @@ class Plan(unittest.TestCase):
         self.assertEqual(bp.shift_weekday_aligned('20251202', 2), '20271130')   # 화 → 화
         self.assertEqual(bp.month_add('202601', -1), '202512'); self.assertEqual(bp.month_add('202612', 1), '202701')
 
+    def test_save_guard(self):
+        """후보 0건·2027 예산/2026 실적 로드 실패면 저장하지 않음(목표 열이 조용히 growth 1.0으로 틀어지는 것 방지)."""
+        def out(rows=1, b27=23, a26=23):
+            return {'meta': {'budget27_props': b27, 'actual26_props': a26}, 'rows': [{}] * rows}
+        self.assertEqual(bp.plan_problems(out()), [])
+        self.assertTrue(bp.plan_problems(out(rows=0)))
+        self.assertTrue(bp.plan_problems(out(b27=0)))
+        self.assertTrue(bp.plan_problems(out(a26=0)))
+
 
 if __name__ == '__main__':
     unittest.main()

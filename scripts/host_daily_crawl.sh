@@ -14,6 +14,7 @@
 #   6) generate_campaign_performance.py — raw_db 27/28 txt 있을 때만
 #   6.7) generate_campaign_data.py — 구글시트 기획전 동기화 (published CSV 직접 fetch, Chrome 불필요)
 #   7) build.py               — HTML 전체 빌드
+#   7.2) build_product_cube.py → build_product_plan_2027.py — raw_db 27 txt 있을 때만 (상품상세 큐브·2027 기획)
 #   8) git add data/ docs/ → commit → fetch·merge(산출물 --ours 자동해소)·push 재시도
 #
 # 원칙:
@@ -31,10 +32,11 @@ PROJECT_ROOT="$HOME/Projects/gs_daily_trend_news_public_temp"
 LOG_DIR="$PROJECT_ROOT/logs"
 LOG_FILE="$LOG_DIR/host_daily_crawl.log"
 STATUS_FILE="$PROJECT_ROOT/_host_crawl_status.json"
-PY="$(command -v python3)"
 
 cd "$PROJECT_ROOT" || { echo "[FATAL] cannot cd to $PROJECT_ROOT"; exit 99; }
 source scripts/py_env.sh
+# py_env.sh 가 의존성 완비 인터프리터를 PATH 앞에 둔 뒤에 고정 → 터미널 수동 실행도 launchd 와 같은 python 사용
+PY="$(command -v python3)"
 mkdir -p "$LOG_DIR"
 
 # ── 로그 로테이션 (5MB 초과 시 .1 로 보관) ──────────────────────────────
@@ -223,6 +225,28 @@ auto_parse_pdf "auto_rm_fcst"  "scripts/parse_rm_fcst.py" \
 
 # ── [7] HTML 빌드 (필수) ──────────────────────────────────────────────────
 run_fatal "build" "scripts/build.py"
+
+# ── [7.2] 상품 큐브 → 2027 기획 매트릭스 재빌드 (raw_db 27 txt 있을 때만) ──
+#   상품상세(product-detail)가 읽는 product_cube.json.gz · product_channel_month.json.gz(큐브 빌더가 함께 생성)
+#   · product_plan_2027.json 을 매일 갱신 (수동 빌드 시절엔 11/25 에서 멈춰 2026 수치가 고정됐다).
+#   plan 은 db_aggregated.json([7] build.py 산출)·ga4_items·2027 예산을 읽으므로 반드시 build.py 뒤.
+#   raw_db 27 txt 가 없으면(GitHub Actions 등) 스킵 → 기존 파일 유지.
+#   빌더 자체 가드(빈 결과·투숙월 공백·예산/실적 로드 실패)에 걸리면 저장 없이 exit≠0 → soft-fail(기존 유지).
+#   큐브가 실패하면 plan 도 건너뛴다(옛 큐브로 다시 만들 이유 없음).
+log "--- [build] product_cube → product_plan_2027 (조건부) ---"
+CUBE_TXT=$(find data/raw_db -maxdepth 2 -type f -name '27*.txt' 2>/dev/null | wc -l | tr -d ' ')
+if [ "$CUBE_TXT" -gt 0 ]; then
+  log "    raw_db 27 txt ${CUBE_TXT}개 발견 → 큐브 재빌드 (약 40초)"
+  SF_BEFORE=${#SOFT_FAILS[@]}
+  run_crawl "product_cube" "scripts/build_product_cube.py"
+  if [ "${#SOFT_FAILS[@]}" -eq "$SF_BEFORE" ]; then
+    run_crawl "product_plan_2027" "scripts/build_product_plan_2027.py"
+  else
+    log "    ⚠ 큐브 재빌드 실패 — 2027 기획 매트릭스 스킵 (기존 데이터 유지)"
+  fi
+else
+  log "    ⚠ raw_db 27 txt 없음 — 상품 큐브·기획 매트릭스 스킵 (기존 데이터 유지)"
+fi
 
 # ── [7.5] 산출물 신선도 점검 (소스 미수신 조용한 정지 감지) ──────────────
 #   Daily Booking / RM FCST 는 사용자가 PDF 를 드롭해야 갱신된다. 소스가 안 들어오면

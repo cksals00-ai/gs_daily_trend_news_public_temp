@@ -271,5 +271,38 @@ class Finalize(unittest.TestCase):
         self.assertEqual(json.loads(gzip.open(out.with_suffix('.json.gz')).read())['meta']['x'], 1)
 
 
+class SaveGuard(unittest.TestCase):
+    """저장 전 가드: 빈 결과·투숙월 공백(27 파일 누락)이면 문제 목록 → main()이 저장 없이 종료(기존 산출물 유지)."""
+    @staticmethod
+    def cube(rn_by_ym, rows=100, base_date='2026-11-30'):
+        codes = {'86000001': {'by_ym': {ym: {'s': {'41': [rn, 0, 0, 0, 1]}} for ym, rn in rn_by_ym.items()}}} if rn_by_ym else {}
+        return {'meta': {'rows_parsed': rows, 'years': [2025, 2026], 'base_date': base_date}, 'codes': codes}
+
+    @staticmethod
+    def full():
+        return {f'{y}{m:02d}': 1000 for y in (2025, 2026) for m in range(1, 13)}
+
+    def test_complete_cube_passes(self):
+        self.assertEqual(bpc.cube_problems(self.cube(self.full())), [])
+
+    def test_months_after_base_date_not_required(self):
+        self.assertEqual(bpc.cube_problems(self.cube({k: v for k, v in self.full().items() if k <= '202611'})), [])
+
+    def test_empty_result_blocked(self):
+        self.assertTrue(bpc.cube_problems(self.cube({}, rows=0)))
+        self.assertTrue(bpc.cube_problems(self.cube({}, rows=500)))     # 행은 읽었지만 86 코드 0
+
+    def test_missing_retrans_months_blocked(self):
+        rn = self.full()
+        for m in range(1, 10):                                          # 2026 재전송 삭제 → 스냅샷 잔여 몇 건뿐
+            rn[f'2026{m:02d}'] = 3
+        probs = bpc.cube_problems(self.cube(rn))
+        self.assertEqual(len(probs), 1)
+        self.assertIn('202601', probs[0])
+
+    def test_missing_whole_year_blocked(self):
+        self.assertTrue(bpc.cube_problems(self.cube({k: v for k, v in self.full().items() if k.startswith('2026')})))
+
+
 if __name__ == '__main__':
     unittest.main()

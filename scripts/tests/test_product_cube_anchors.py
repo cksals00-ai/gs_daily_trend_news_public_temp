@@ -65,7 +65,9 @@ class Anchors(unittest.TestCase):
 
     def test_product_detail_consistency_by_year(self):
         """큐브 연도 RN 합(전 세그) vs 기존 product_detail(by_category) 연도 합 ±0.5% (같은 86·27 필터).
-        2026-11-25 빌드: 2023 −0.04% · 2024 −0.06% · 2025 −0.05% · 2026 −0.08% (제외 사업장분)."""
+        2026-11-25 빌드: 2023 −0.04% · 2024 −0.06% · 2025 −0.05% · 2026 −0.08% (제외 사업장분).
+        2026-12-02 빌드: 2026 −0.39% — 10월 재전송(20260101-20261030)에 10/31 체크인분이 없고 스냅샷은 11월부터라
+        큐브 10월 −1,310실(product_detail은 마감월 보존값으로 채움). 10/31 포함 27 파일이 들어오면 다음 재빌드에서 해소."""
         agg = ROOT / 'data' / 'db_aggregated.json'
         if not agg.exists():
             self.skipTest('db_aggregated 없음')

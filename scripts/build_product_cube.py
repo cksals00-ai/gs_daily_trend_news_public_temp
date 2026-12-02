@@ -45,6 +45,11 @@ def _prev_month(ym):
     return f'{y-1}12' if m == 1 else f'{y}{m-1:02d}'
 
 
+def _next_month(ym):
+    y, m = int(ym[:4]), int(ym[4:])
+    return f'{y+1}01' if m == 12 else f'{y}{m+1:02d}'
+
+
 def _snapshot_min_stay_month(path, min_rows=500):
     """스냅샷이 실제 보유한 최소 투숙월(행 min_rows 이상). parse_raw_db와 동일 규칙."""
     counts = Counter()
@@ -410,6 +415,31 @@ def build_channel_month(builder, min_ym='202401'):
     return res
 
 
+def cube_problems(cube, min_share=0.1):
+    """저장 전 가드 → 문제 목록(빈 목록이면 저장). 무인 일일 재빌드가 불완전한 입력으로 기존 산출물을 덮지 않게 한다.
+    ① 빈 결과(파싱 0행·86 코드 0)
+    ② 첫 연도 1월~기준월 사이 투숙월 RN이 최대 월의 min_share 미만 = 27 파일 누락 의심
+       (재전송 파일이 빠지면 그 기간은 스냅샷 잔여 몇 건만 남는다)."""
+    meta = cube['meta']
+    if not meta.get('rows_parsed') or not cube.get('codes'):
+        return [f"빈 결과(파싱 {meta.get('rows_parsed') or 0:,}행·코드 {len(cube.get('codes') or {}):,}개)"]
+    rn = Counter()
+    for c in cube['codes'].values():
+        for ym, node in c['by_ym'].items():
+            rn[ym] += sum(v[0] for v in node['s'].values())
+    end = (meta.get('base_date') or '').replace('-', '')[:6]
+    months, ym = [], f"{min(meta['years'])}01"
+    while ym <= end:
+        months.append(ym)
+        ym = _next_month(ym)
+    top = max((rn[m] for m in months), default=0)
+    thin = [m for m in months if rn[m] < top * min_share]
+    if not thin:
+        return []
+    return [f"투숙월 공백 {len(thin)}개월({', '.join(thin[:6])}{' …' if len(thin) > 6 else ''}) — "
+            f"최대 월 {top:,}실의 {min_share:.0%} 미만, 27 파일 누락 의심"]
+
+
 def write_outputs(cube, out_path):
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -432,6 +462,7 @@ def main():
     ap.add_argument('--sheet-events', default=str(ROOT / 'docs' / 'data' / 'campaign_data.json'),
                     help='시트 일정 행(코드 없음) JSON → 추정 매칭. 없으면 생략')
     ap.add_argument('--max-rows', type=int, default=None)
+    ap.add_argument('--force', action='store_true', help='저장 전 가드(빈 결과·투숙월 공백) 무시 — 디버그·의도된 축소 빌드용')
     a = ap.parse_args()
     t0 = time.time()
     files = select_files(a.raw_dir, a.years)
@@ -467,6 +498,9 @@ def main():
                                 'rule': 'AP 코드행 연결(확정) → 4패스 추정: 인플명+4·채널명+3·AGENT+2·타채널−3·구성≤+4·명칭≤+2·판매일±1/3d·판매집중70/40%+2/+1·상시코드−2·투숙겹침·가격·세그 · high≥9/medium≥6/low≥4'}
     n_ap = sum(1 for v in cube['campaigns'].values() if v.get('source') == 'action_plan')
     n_se = sum(1 for v in cube['campaigns'].values() if v.get('source') == 'sheet_event')
+    probs = cube_problems(cube)
+    if probs and not a.force:
+        sys.exit('⛔ 저장 안 함(기존 산출물 유지): ' + ' / '.join(probs))
     n1, n2 = write_outputs(cube, a.out)
     cm = build_channel_month(b)
     cm['meta'] = {'built': cube['meta']['built'], 'base_date': cube['meta'].get('base_date'), 'min_ym': '202401',
