@@ -240,7 +240,7 @@ input,button,select,table,th,td{font-family:var(--sans)!important;}
 
     <!-- 당월 실적 테이블 -->
     <div class="section-card">
-      <div class="section-title"><span class="num">01</span> 당월 예상실적 <span id="current-month-label" style="font-weight:400;font-size:12px;color:var(--ink-muted);"></span></div>
+      <div class="section-title"><span class="num">01</span> 당월 실적현황 _ 채널별 <span id="current-month-label" style="font-weight:400;font-size:12px;color:var(--ink-muted);"></span></div>
       <div style="overflow-x:auto;">
         <table class="perf-table" id="current-month-table"></table>
       </div>
@@ -248,7 +248,7 @@ input,button,select,table,th,td{font-family:var(--sans)!important;}
 
     <!-- 익월 OTB 테이블 -->
     <div class="section-card">
-      <div class="section-title"><span class="num">02</span> 익월 OTB 현황 <span id="next-month-label" style="font-weight:400;font-size:12px;color:var(--ink-muted);"></span></div>
+      <div class="section-title"><span class="num">02</span> 익월 실적현황 _ 채널별 <span id="next-month-label" style="font-weight:400;font-size:12px;color:var(--ink-muted);"></span></div>
       <div style="overflow-x:auto;">
         <table class="perf-table" id="next-month-table"></table>
       </div>
@@ -978,6 +978,8 @@ window.exportPPT = function() {
     const HDR_TX = 'FFFFFF';
     const BORDER = { type:'solid', pt:0.5, color:'999999' };
     const BORDER_T = { type:'solid', pt:1.0, color:'999999' };
+    // 신 양식 채널표: 라이브 또는 신 양식 모델이 저장된 스냅샷일 때
+    const _useNewChan = !(inSnapshot() && !ACTIVE_SNAPSHOT_DATA.chanModels);
     const baseDate = OTB_DATA?.meta?.baseDate || new Date().toISOString().slice(0,10);
     const now = new Date();
     // renderAll 과 동일한 시프트 로직 — 마지막 주이면 +1개월 (예: 5월 말 → 6월 실적)
@@ -1186,6 +1188,10 @@ window.exportPPT = function() {
         autoPage: false,
       });
 
+      // 신 양식(2026-12~): 채널별 상세는 다음 슬라이드 '2. 국내실적현황 _ 채널별'(RNs/ADR/REV)로 분리.
+      // 신 양식 데이터가 없는 구 스냅샷만 아래 기존 하단 테이블(객실수)을 유지한다.
+      if (_useNewChan) { addPageNum(slide, 2); return; }
+
       // === 하단 테이블: 당월 + 익월 채널별 상세 ===
       // 하단 헤더가 '전년(동기간)' 이므로 데이터도 동기간으로 강제 — 여기서 모드 전환 후 재렌더.
       // 상단(summary-table)은 이미 위에서 화면 모드 그대로 읽었으니 영향 없음.
@@ -1257,12 +1263,68 @@ window.exportPPT = function() {
       }
     })();
 
-    // ============ SLIDE 3: 해외 영업 ============
+    // ============ SLIDE 3: 국내실적현황 _ 채널별 (신 양식) ============
+    // 표 40행×24열: 구분(월·세그·채널) + RNs/ADR/REV × (목표·OTB·증감·달성률·전년otb·증감·달성률), 당월+익월.
+    if (_useNewChan) (function addChannelSlide() {
+      const slide = pres.addSlide({ bkgd: 'FFFFFF' });
+      addHeaderBar(slide);
+      slide.addText('2. 국내실적현황 _ 채널별', {
+        x: 0.47, y: 0.6, w: 6.5, h: 0.36,
+        fontFace: FONT_B, fontSize: 16, color: '333333'
+      });
+      slide.addText('[단위:RNs_실,ADR_천원,REV_백만원]', {
+        x: 7.3, y: 0.78, w: 3.14, h: 0.22,
+        fontFace: FONT_R, fontSize: 8, color: '333333', align: 'right'
+      });
+      // 전년otb 는 동기간 기준으로 고정 (화면 모드와 무관)
+      const _ym0 = YEAR_MODE; YEAR_MODE = 'samePeriod';
+      const _nextYear = curMonth === 12 ? curYear + 1 : curYear;
+      const models = [
+        chanModel(curMonth,  `${curYear}${String(curMonth).padStart(2,'0')}`),
+        chanModel(nextMonth, `${_nextYear}${String(nextMonth).padStart(2,'0')}`),
+      ];
+      YEAR_MODE = _ym0;
+
+      const FS = 8, MG = [0, 2, 0, 2];
+      const c = (text, o) => cellOpt(text, Object.assign({ fontSize: FS, margin: MG }, o || {}));
+      const h = (text, o) => hdrCell(text, Object.assign({ fontSize: FS, margin: MG }, o || {}));
+      const sub7 = ['목표', 'OTB', '증감', '달성률', '전년otb', '증감', '달성률'];
+      const rows = [
+        [h('구분', { colspan: 3, rowspan: 2 }), h('RNs', { colspan: 7 }), h('ADR', { colspan: 7 }), h('REV', { colspan: 7 })],
+        [...sub7, ...sub7, ...sub7].map(t => h(t)),
+      ];
+      models.forEach(model => {
+        model.rows.forEach((r, i) => {
+          const isFit = r.level === 'fit', isSeg = r.level === 'seg';
+          const fill = isFit ? { color: 'D9D9D9' } : (isSeg ? { color: 'F2F2F2' } : { color: 'FFFFFF' });
+          const row = [];
+          if (i === 0) row.push(c(`${model.monthNum}월`, { rowspan: model.rows.length, fontFace: FONT_B, fontSize: 9 }));
+          if (r.level === 'sub') { row.push(c('')); row.push(c(r.label, { align: 'left' })); }
+          else row.push(c(r.label, { colspan: 2, align: 'left', bold: true, fill }));
+          chanCells(r).forEach(cell => {
+            row.push(c(cell.t, { align: 'right', fill, bold: isFit, color: cell.neg ? 'FF0000' : '000000' }));
+          });
+          rows.push(row);
+        });
+      });
+      const colW = [0.262, 0.07, 0.669].concat(Array(21).fill(0.431));
+      slide.addTable(rows, {
+        x: 0.39, y: 1.05, w: colW.reduce((a, b) => a + b, 0),
+        colW, rowH: 0.15, border: BORDER, autoPage: false,
+      });
+      const bd = models[0].baseDate;
+      slide.addText(`* 전년otb = 전년 동기간${bd ? ` (${bd.slice(0,4)}.${bd.slice(4,6)}.${bd.slice(6)} 기준)` : ''} · 채널·국가 목표 = 세그 목표 × 전년 동월 비중 · FIT = OTA + GOTA`, {
+        x: 0.39, y: 7.1, w: 7.5, h: 0.2, fontFace: FONT_R, fontSize: 7, color: '333333'
+      });
+      addPageNum(slide, 3);
+    })();
+
+    // ============ SLIDE 4: 해외 영업 ============
     (function addOverseasSlide() {
       const slide = pres.addSlide({ bkgd: 'FFFFFF' });
       addHeaderBar(slide);
 
-      slide.addText('2. GS 실적 현황 _ 해외 영업', {
+      slide.addText('3. GS 실적 현황 _ 해외 영업', {
         x: 0.47, y: 0.72, w: 7.53, h: 0.4,
         fontFace: FONT_B, fontSize: 16, color: '333333'
       });
@@ -1344,15 +1406,15 @@ window.exportPPT = function() {
         autoPage: false,
       });
 
-      addPageNum(slide, 3);
+      addPageNum(slide, _useNewChan ? 4 : 3);
     })();
 
-    // ============ SLIDE 4: 주간 업무 ============
+    // ============ SLIDE 5: 주간 업무 ============
     (function addWeeklyTasksSlide() {
       const slide = pres.addSlide({ bkgd: 'FFFFFF' });
       addHeaderBar(slide);
 
-      slide.addText('3. GS 주간 업무', {
+      slide.addText('4. GS 주간 업무', {
         x: 0.47, y: 0.72, w: 7.53, h: 0.4,
         fontFace: FONT_B, fontSize: 16, color: '333333'
       });
@@ -1386,10 +1448,10 @@ window.exportPPT = function() {
         autoPage: false,
       });
 
-      addPageNum(slide, 4);
+      addPageNum(slide, _useNewChan ? 5 : 4);
     })();
 
-    // ============ SLIDE 5: End ============
+    // ============ SLIDE 6: End ============
     (function addEndSlide() {
       const slide = pres.addSlide({ bkgd: 'FFFFFF' });
       slide.addText('SONO', {
@@ -1432,7 +1494,8 @@ function toast(msg, kind) {
 // OTA / G-OTA 채널 — 전년(2025) 매출 상위 4개 + 기타(잔여)
 const OTA_CHANNELS = ['야놀자', '여기어때', '네이버', '스마트인피니'];
 const GOTA_CHANNELS = ['아고다', '트립닷컴', '트립비토즈', '익스피디아'];
-const IB_NATS = ['홍콩', '대만', '중국', '베트남'];
+// 2026-12 주간회의 신 양식: 대만·홍콩·말레이시아·싱가폴 (데이터 표기는 '싱가포르')
+const IB_NATS = ['대만', '홍콩', '말레이시아', '싱가포르'];
 const NAT_MAP = {};
 
 function inSnapshot() { return !!ACTIVE_SNAPSHOT_DATA; }
@@ -1525,7 +1588,7 @@ function getInboundBudgetByNat(monthIdx, year) {
     return ACTIVE_SNAPSHOT_DATA.inboundBudget[String(monthIdx)];
   }
   const grid = (year && year !== IB_KPI_YEAR) ? [] : (IB_KPI.grid || []);
-  const natBudMap = {'홍콩':'홍콩','대만':'대만','중국':'중국','베트남':'베트남'};
+  const natBudMap = {'홍콩':'홍콩','대만':'대만','말레이시아':'말레이시아','싱가포르':'싱가포르','싱가폴':'싱가포르'};
   const groups = {};
   IB_NATS.forEach(n => groups[n] = 0);
   groups['기타'] = 0;
@@ -1705,6 +1768,16 @@ function extractSnapshotData(year, month, weekKey) {
       result.channelTargets[stratKey]['G-OTA']['기타'] = getEtcChannelTarget(yr, m, 'G-OTA');
     }
   }
+  // 신 양식 채널표(당월·익월) 모델 — 확정 스냅샷에서 그대로 재현 (전년otb=동기간 기준으로 저장)
+  try {
+    const _ym0 = YEAR_MODE; YEAR_MODE = 'samePeriod';
+    result.chanModels = {};
+    [[year, month], month === 12 ? [year + 1, 1] : [year, month + 1]].forEach(([y, m]) => {
+      const k = `${y}${String(m).padStart(2,'0')}`;
+      result.chanModels[k] = chanModel(m, k);
+    });
+    YEAR_MODE = _ym0;
+  } catch (e) { console.warn('[snapshot] chanModels 저장 실패', e); }
   return result;
 }
 
@@ -1871,7 +1944,150 @@ function buildSummaryTable(weekKey) {
   table.innerHTML = html;
 }
 
+// ===== 채널별 실적 (주간회의 신 양식 2026-12: RNs / ADR / REV × 목표·OTB·전년otb) =====
+//  행: FIT(=OTA+G-OTA) · OTA(4채널+기타) · GOTA(4채널+기타) · 인바운드(4개국+기타)
+//  목표: 세그=사업계획. 채널·국가=세그 목표 × 전년 동월 마감 비중(RN은 객실 비중, REV는 매출 비중), 기타=잔여.
+//  전년otb: 동기간(전년 같은 날까지 예약분) / 마감 모드. 채널은 실데이터, 국가는 전년 마감 국적 × 세그 동기간 비율.
+//  단위: RNs 실 · ADR 천원 · REV 백만원.
+const IB_NAT_LABEL = { '싱가포르': '싱가폴' };
+const CHAN_MODELS = {};   // tableId → model (PPT 내보내기가 읽음)
+function chanModel(monthNum, yearMonth) {
+  if (inSnapshot() && ACTIVE_SNAPSHOT_DATA.chanModels?.[yearMonth]) return ACTIVE_SNAPSHOT_DATA.chanModels[yearMonth];
+  const year = parseInt(yearMonth.slice(0, 4), 10);
+  const lyYM = `${year - 1}${yearMonth.slice(4)}`;
+  const isSP = YEAR_MODE === 'samePeriod';
+  const blk = DB_DATA.yoy_adjusted?.[lyBlockYear()] || {};
+  const C = (rn, rev) => ({ rn: rn || 0, rev: rev || 0 });
+  const sub = (a, b) => C(a.rn - b.rn, a.rev - b.rev);
+  const add = (a, b) => C(a.rn + b.rn, a.rev + b.rev);
+  const nz = (c) => C(Math.max(0, c.rn), Math.max(0, c.rev));
+  const segFull = (seg, ym) => { const x = DB_DATA.by_segment?.[seg]?.[ym] || {}; return C(x.net_rn, x.net_rev); };
+  const chFull = (ch, seg, ym) => {
+    const x = DB_DATA.by_channel_segment?.[ch]?.[seg]?.[ym] || {};
+    return C(x.net_rn != null ? x.net_rn : x.booking_rn, x.net_rev != null ? x.net_rev : x.booking_rev);
+  };
+  const share = (bud, part, whole) => C(whole.rn ? bud.rn * part.rn / whole.rn : 0, whole.rev ? bud.rev * part.rev / whole.rev : 0);
+  function segBase(seg) {
+    const sd = monthsOfYear(year)?.[String(monthNum)]?.segmentData?.[seg] || {};
+    const lyFull = segFull(seg, lyYM);
+    const sp = blk.by_segment?.[seg]?.[lyYM] || {};
+    return { bud: C(sd.rns_budget, (sd.rev_budget || 0) / 1e6), otb: segFull(seg, yearMonth),
+             last: isSP ? C(sp.booking_rn, sp.booking_rev_m) : lyFull, lyFull };
+  }
+  const rows = [];
+  function channelBlock(label, seg, channels) {
+    const S = segBase(seg);
+    const out = [{ label, level: 'seg', bud: S.bud, otb: S.otb, last: S.last }];
+    let rb = S.bud, ro = S.otb, rl = S.last;
+    channels.forEach(ch => {
+      const lf = chFull(ch, seg, lyYM);
+      const sp = blk.by_channel_segment?.[ch]?.[seg]?.[lyYM] || {};
+      const r = { label: ch, level: 'sub', bud: share(S.bud, lf, S.lyFull), otb: chFull(ch, seg, yearMonth),
+                  last: isSP ? C(sp.booking_rn, sp.booking_rev_m) : lf };
+      rb = sub(rb, r.bud); ro = sub(ro, r.otb); rl = sub(rl, r.last);
+      out.push(r);
+    });
+    out.push({ label: '기타', level: 'sub', bud: nz(rb), otb: nz(ro), last: nz(rl) });
+    return { S, out };
+  }
+  function natAgg(ym) {
+    const g = { _tot: C(0, 0) };
+    IB_NATS.forEach(n => g[n] = C(0, 0));
+    (IB_ENRICHED.recent_member_detail?.[ym] || []).forEach(it => {
+      let n = it.nationality || '기타'; n = NAT_MAP[n] || n;
+      const v = C(it.rn_net, (it.rev_net || 0) / 1e6);
+      g._tot = add(g._tot, v);
+      if (IB_NATS.includes(n)) g[n] = add(g[n], v);
+    });
+    return g;
+  }
+  function inboundBlock() {
+    const S = segBase('Inbound');
+    const out = [{ label: '인바운드', level: 'seg', bud: S.bud, otb: S.otb, last: S.last }];
+    const cur = natAgg(yearMonth), ly = natAgg(lyYM);
+    // 실제 국적 값이 세그 합을 넘으면(집계 기준 차) 세그 합에 맞춰 축소
+    const fit = (tot, target) => C(tot.rn > target.rn && tot.rn ? target.rn / tot.rn : 1, tot.rev > target.rev && tot.rev ? target.rev / tot.rev : 1);
+    const named = (g) => IB_NATS.reduce((s, n) => add(s, g[n]), C(0, 0));
+    const kO = fit(named(cur), S.otb);
+    // 전년: 전년 마감 국적 × (세그 전년otb / 전년 마감 국적 합계)
+    const kL = C(ly._tot.rn ? S.last.rn / ly._tot.rn : 0, ly._tot.rev ? S.last.rev / ly._tot.rev : 0);
+    let rb = S.bud, ro = S.otb, rl = S.last;
+    IB_NATS.forEach(n => {
+      const r = { label: IB_NAT_LABEL[n] || n, level: 'sub',
+                  bud: share(S.bud, ly[n], ly._tot),
+                  otb: C(cur[n].rn * kO.rn, cur[n].rev * kO.rev),
+                  last: C(ly[n].rn * kL.rn, ly[n].rev * kL.rev) };
+      rb = sub(rb, r.bud); ro = sub(ro, r.otb); rl = sub(rl, r.last);
+      out.push(r);
+    });
+    out.push({ label: '기타', level: 'sub', bud: nz(rb), otb: nz(ro), last: nz(rl) });
+    return { S, out };
+  }
+  const ota = channelBlock('OTA', 'OTA', OTA_CHANNELS);
+  const gota = channelBlock('GOTA', 'G-OTA', GOTA_CHANNELS);
+  const ib = inboundBlock();
+  rows.push({ label: 'FIT', level: 'fit', bud: add(ota.S.bud, gota.S.bud), otb: add(ota.S.otb, gota.S.otb), last: add(ota.S.last, gota.S.last) });
+  rows.push(...ota.out, ...gota.out, ...ib.out);
+  return { monthNum, yearMonth, mode: isSP ? 'samePeriod' : 'closing', baseDate: blk.base_date_full || '', rows };
+}
+// 한 행 → 21개 셀 [{t:표시문자, neg:빨강}] : RNs 7 · ADR 7 · REV 7
+function chanCells(r) {
+  const adr = (c) => (c.rn > 0 && c.rev > 0) ? Math.round(c.rev / c.rn * 1000) : null;
+  const groups = [
+    [Math.round(r.bud.rn), Math.round(r.otb.rn), Math.round(r.last.rn)],
+    [adr(r.bud), adr(r.otb), adr(r.last)],
+    [Math.round(r.bud.rev), Math.round(r.otb.rev), Math.round(r.last.rev)],
+  ];
+  const num = (v) => (v == null ? '-' : v.toLocaleString('ko-KR'));
+  const cells = [];
+  groups.forEach((g, gi) => {
+    const [b, o, l] = g;
+    const has = (v) => v != null && v !== 0;
+    const pair = (base) => {
+      if (!has(base) || o == null) return [{ t: '-' }, { t: '-' }];
+      const d = o - base, p = Math.round(o / base * 100);
+      return [{ t: num(d), neg: d < 0 }, { t: p + '%', neg: p < 100 }];
+    };
+    // ADR 은 값이 없으면(객실 0) '-' , RNs/REV 는 0 그대로
+    const show = (v) => (gi === 1 ? (v == null ? '-' : num(v)) : num(v));
+    cells.push({ t: show(b) }, { t: show(o) }, ...pair(b), { t: show(l) }, ...pair(l));
+  });
+  return cells;
+}
 function buildMonthTable(tableId, monthNum, yearMonth, lastYearMonth, weekKey) {
+  // 주차 필터·구 스냅샷(신 양식 데이터 없음)은 기존 표(객실수만)로 표시
+  if (weekKey !== 'all' || (inSnapshot() && !ACTIVE_SNAPSHOT_DATA.chanModels?.[yearMonth])) {
+    delete CHAN_MODELS[tableId];
+    return buildMonthTableLegacy(tableId, monthNum, yearMonth, lastYearMonth, weekKey);
+  }
+  const table = document.getElementById(tableId);
+  const model = chanModel(monthNum, yearMonth);
+  CHAN_MODELS[tableId] = model;
+  const bd = model.baseDate;
+  const lyNote = model.mode === 'samePeriod'
+    ? `전년otb = 전년 동기간${bd ? ` (${bd.slice(0,4)}.${bd.slice(4,6)}.${bd.slice(6)} 기준)` : ''}`
+    : '전년otb = 전년 마감';
+  const sub7 = '<th class="sub-header">목표</th><th class="sub-header">OTB</th><th class="sub-header">증감</th><th class="sub-header">달성률</th><th class="sub-header">전년otb</th><th class="sub-header">증감</th><th class="sub-header">달성률</th>';
+  let html = `<thead>
+    <tr>
+      <th rowspan="2" style="min-width:110px;" title="${lyNote}">${monthNum}월</th>
+      <th colspan="7" class="month-header">RNs (실)</th>
+      <th colspan="7" class="month-header">ADR (천원)</th>
+      <th colspan="7" class="month-header">REV (백만원)</th>
+    </tr>
+    <tr>${sub7}${sub7}${sub7}</tr>
+  </thead><tbody>`;
+  model.rows.forEach(r => {
+    const cls = r.level === 'fit' ? ' class="total-row"' : (r.level === 'seg' ? ' class="segment-row"' : '');
+    const labelCls = r.level === 'sub' ? 'sub-label' : 'label-cell';
+    html += `<tr${cls}><td class="${labelCls}">${r.label}</td>` +
+      chanCells(r).map(c => `<td${c.neg ? ' class="val-neg"' : ''}>${c.t}</td>`).join('') + '</tr>';
+  });
+  html += `</tbody><tfoot><tr><td colspan="22" style="text-align:left;font-family:var(--sans);">${lyNote} · 채널·국가 목표 = 세그 목표 × 전년 동월 비중 · FIT = OTA + GOTA</td></tr></tfoot>`;
+  table.innerHTML = html;
+}
+
+function buildMonthTableLegacy(tableId, monthNum, yearMonth, lastYearMonth, weekKey) {
   const table = document.getElementById(tableId);
   const tblYear = parseInt(yearMonth.slice(0, 4), 10);   // 표의 달력 연도 (예: "202701" → 2027)
   const daily = {
@@ -2028,7 +2244,7 @@ function buildMonthTable(tableId, monthNum, yearMonth, lastYearMonth, weekKey) {
   // Inbound section — 기타 목표는 Inbound 사업계획 잔여로 산출해 4국가+기타 합이 세그먼트 목표와 정합
   html += buildPerfRow('Inbound', budgets['Inbound'], otbData['Inbound'], lastData['Inbound'], false, false, true);
   IB_NATS.forEach(nat => {
-    html += buildPerfRow(nat, ibNatBudget[nat] || 0, ibNatOTB[nat] || 0, ibNatLast[nat] || 0, true, false, false);
+    html += buildPerfRow(IB_NAT_LABEL[nat] || nat, ibNatBudget[nat] || 0, ibNatOTB[nat] || 0, ibNatLast[nat] || 0, true, false, false);
   });
   const ibNamedBud = IB_NATS.reduce((s, n) => s + (ibNatBudget[n] || 0), 0);
   const ibEtcBud = Math.max(0, budgets['Inbound'] - ibNamedBud);
@@ -2171,7 +2387,7 @@ function buildYTDTable(weekKey) {
   }
 
   IB_NATS.forEach(nat => {
-    html += buildPerfRow(nat, ibBudgetYTD[nat] || 0, ibNatYTD[nat] || 0, ibNatLastYTD[nat] || 0, true, false, false);
+    html += buildPerfRow(IB_NAT_LABEL[nat] || nat, ibBudgetYTD[nat] || 0, ibNatYTD[nat] || 0, ibNatLastYTD[nat] || 0, true, false, false);
   });
   const ibNamedBudYTD = IB_NATS.reduce((s, n) => s + (ibBudgetYTD[n] || 0), 0);
   const ibEtcBudYTD = Math.max(0, ytdBudget['Inbound'] - ibNamedBudYTD);
