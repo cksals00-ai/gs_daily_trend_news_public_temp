@@ -1269,11 +1269,11 @@ window.exportPPT = function() {
       const slide = pres.addSlide({ bkgd: 'FFFFFF' });
       addHeaderBar(slide);
       slide.addText('2. 국내실적현황 _ 채널별', {
-        x: 0.47, y: 0.6, w: 6.5, h: 0.36,
-        fontFace: FONT_B, fontSize: 16, color: '333333'
+        x: 0.2, y: 0.56, w: 6.5, h: 0.32,
+        fontFace: FONT_B, fontSize: 14, color: '333333'
       });
       slide.addText('[단위:RNs_실,ADR_천원,REV_백만원]', {
-        x: 7.3, y: 0.78, w: 3.14, h: 0.22,
+        x: 7.49, y: 0.7, w: 3.14, h: 0.2,
         fontFace: FONT_R, fontSize: 8, color: '333333', align: 'right'
       });
       // 전년otb 는 동기간 기준으로 고정 (화면 모드와 무관)
@@ -1285,7 +1285,9 @@ window.exportPPT = function() {
       ];
       YEAR_MODE = _ym0;
 
-      const FS = 8, MG = [0, 2, 0, 2];
+      // ⚠ pptxgenjs 는 margin 첫 값이 1 미만이면 '인치'로 해석한다([0,2,0,2] → 좌우 2인치 → 글자 세로 쌓임).
+      //    반드시 모든 값 ≥ 1 (포인트).
+      const FS = 7.5, MG = [1, 1, 1, 1];
       const c = (text, o) => cellOpt(text, Object.assign({ fontSize: FS, margin: MG }, o || {}));
       const h = (text, o) => hdrCell(text, Object.assign({ fontSize: FS, margin: MG }, o || {}));
       const sub7 = ['목표', 'OTB', '증감', '달성률', '전년otb', '증감', '달성률'];
@@ -1298,7 +1300,7 @@ window.exportPPT = function() {
           const isFit = r.level === 'fit', isSeg = r.level === 'seg';
           const fill = isFit ? { color: 'D9D9D9' } : (isSeg ? { color: 'F2F2F2' } : { color: 'FFFFFF' });
           const row = [];
-          if (i === 0) row.push(c(`${model.monthNum}월`, { rowspan: model.rows.length, fontFace: FONT_B, fontSize: 9 }));
+          if (i === 0) row.push(c(`${model.monthNum}월`, { rowspan: model.rows.length, fontFace: FONT_B, fontSize: 8 }));
           if (r.level === 'sub') { row.push(c('')); row.push(c(r.label, { align: 'left' })); }
           else row.push(c(r.label, { colspan: 2, align: 'left', bold: true, fill }));
           chanCells(r).forEach(cell => {
@@ -1307,14 +1309,14 @@ window.exportPPT = function() {
           rows.push(row);
         });
       });
-      const colW = [0.262, 0.07, 0.669].concat(Array(21).fill(0.431));
+      const colW = [0.262, 0.07, 0.62].concat(Array(21).fill(0.451));
       slide.addTable(rows, {
-        x: 0.39, y: 1.05, w: colW.reduce((a, b) => a + b, 0),
-        colW, rowH: 0.15, border: BORDER, autoPage: false,
+        x: 0.2, y: 0.92, w: colW.reduce((a, b) => a + b, 0),
+        colW, rowH: 0.14, border: BORDER, autoPage: false,
       });
       const bd = models[0].baseDate;
       slide.addText(`* 전년otb = 전년 동기간${bd ? ` (${bd.slice(0,4)}.${bd.slice(4,6)}.${bd.slice(6)} 기준)` : ''} · 채널·국가 목표 = 세그 목표 × 전년 동월 비중 · FIT = OTA + GOTA`, {
-        x: 0.39, y: 7.1, w: 7.5, h: 0.2, fontFace: FONT_R, fontSize: 7, color: '333333'
+        x: 0.2, y: 7.2, w: 5.0, h: 0.2, fontFace: FONT_R, fontSize: 7, color: '333333'
       });
       addPageNum(slide, 3);
     })();
