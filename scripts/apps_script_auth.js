@@ -514,6 +514,67 @@ function handleExportVisits_(params) {
 }
 
 // ============================================================================
+// 괌 골프 FCST 저장소 — docs/guam-golf.html 「FCST 저장」
+// 키 = 이용월|골프장|엑셀행 (예: 2026-12|망길라오|23), 값 = 매출 FCST(USD). 키마다 최신값 1줄(덮어쓰기).
+// ============================================================================
+const GUAM_FCST_SHEET   = 'GUAM_FCST';
+const GUAM_FCST_HEADERS = ['key', 'value_usd', 'updated_at', 'updated_by'];
+const GUAM_FCST_MAX     = 500;
+const GUAM_FCST_ROLES   = ['admin', 'executive', 'sales'];
+
+function getGuamFcstSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(GUAM_FCST_SHEET);
+  if (!sh) {
+    sh = ss.insertSheet(GUAM_FCST_SHEET);
+    sh.getRange(1, 1, 1, GUAM_FCST_HEADERS.length).setValues([GUAM_FCST_HEADERS]);
+    sh.getRange(1, 1, 1, GUAM_FCST_HEADERS.length).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function handleSaveGuamFcst_(body) {
+  const user = authedUser_(getSheet_(), body.token);
+  if (!user) return err_('인증이 만료되었습니다. 다시 로그인해주세요.', 'unauthorized');
+  if (GUAM_FCST_ROLES.indexOf(user.role) < 0) return err_('권한이 없습니다.', 'forbidden');
+  const entries = Array.isArray(body.entries) ? body.entries : [];
+  if (!entries.length) return err_('저장할 값이 없습니다.', 'bad_request');
+  if (entries.length > GUAM_FCST_MAX) return err_('한 번에 저장할 수 있는 개수를 넘었습니다.', 'too_large');
+  const keyRe = /^\d{4}-\d{2}\|(망길라오|탈로포포)\|\d{1,3}$/;
+  const sh = getGuamFcstSheet_();
+  const last = sh.getLastRow();
+  const keys = last >= 2 ? sh.getRange(2, 1, last - 1, 1).getValues().map(function (r) { return String(r[0]); }) : [];
+  const now = new Date().toISOString();
+  let n = 0;
+  entries.forEach(function (x) {
+    const k = String((x && x.key) || '');
+    const v = Number(x && x.value);
+    if (!keyRe.test(k) || !isFinite(v) || v < 0 || v > 1e8) return;
+    const row = [k, Math.round(v * 100) / 100, now, user.email];
+    const i = keys.indexOf(k);
+    if (i >= 0) sh.getRange(i + 2, 1, 1, row.length).setValues([row]);
+    else { sh.appendRow(row); keys.push(k); }
+    n++;
+  });
+  return ok_({ saved: n, updated_at: now, updated_by: user.email });
+}
+
+function handleLoadGuamFcst_(params) {
+  const user = authedUser_(getSheet_(), params.token);
+  if (!user) return err_('인증이 만료되었습니다. 다시 로그인해주세요.', 'unauthorized');
+  const sh = getGuamFcstSheet_();
+  const last = sh.getLastRow();
+  const data = {};
+  if (last >= 2) {
+    sh.getRange(2, 1, last - 1, GUAM_FCST_HEADERS.length).getValues().forEach(function (r) {
+      if (r[0]) data[String(r[0])] = { value: Number(r[1]), updated_at: r[2], updated_by: r[3] };
+    });
+  }
+  return ok_({ data: data });
+}
+
+// ============================================================================
 // 엔트리포인트
 // ============================================================================
 function doGet(e) {
@@ -526,6 +587,7 @@ function doGet(e) {
     if (action === 'export_admin') return handleExportAdmin_(p);
     if (action === 'export_visits') return handleExportVisits_(p);
     if (action === 'visit_stats') return handleVisitStats_(p);
+    if (action === 'load_guam_fcst') return handleLoadGuamFcst_(p);
     if (action === 'ping')       return ok_({ pong: true });
     return err_('알 수 없는 action: ' + action, 'bad_request');
   } catch (e) {
@@ -548,6 +610,7 @@ function doPost(e) {
     if (action === 'delete')     return handleDeleteUser_(body, p);
     if (action === 'save_admin') return handleSaveAdmin_(body);
     if (action === 'log_visit')  return handleLogVisit_(body);
+    if (action === 'save_guam_fcst') return handleSaveGuamFcst_(body);
     return err_('알 수 없는 action: ' + action, 'bad_request');
   } catch (e) {
     return err_(e.toString(), 'internal');
