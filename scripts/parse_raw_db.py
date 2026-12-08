@@ -10,7 +10,7 @@ CP949 인코딩, 세미콜론(;) 구분
 import os, sys, json, re, logging, glob, unicodedata, pickle
 import fs_utils  # macOS NFD→NFC 유니코드 정규화
 from pathlib import Path
-from collections import defaultdict
+from collections import defaultdict, Counter
 from datetime import datetime, timedelta
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -534,11 +534,67 @@ def parse_and_aggregate(filepath, file_type, agg, min_month=None, max_month=None
     return 0
 
 
-def parse_yoy_adjustments(filepath, base_date_str, adj_by_month, adj_by_prop, adj_by_segment=None, adj_by_prop_seg=None, adj_by_channel_seg=None, adj_by_prop_channel_seg=None, stay_prefix=None):
+# 예약파일·취소파일 공통으로 '같은 예약의 같은 박'을 가리키는 열
+_LIVE_KEY_COLS = ('판매일자', '영업장', '회원번호', '이용자명', '객실타입', '최초입력일시', '입실일자', '퇴실일자')
+
+
+def booking_extract_info(filepaths, base_date_str, stay_prefix=None):
+    """예약파일(27/43)을 뽑은 시점과, 그때 살아 있던 예약(박 단위) 키.
+
+    재전송 예약파일을 연말 전에 받으면(2025년분 = 2025-12-15 00:16 추출) 추출 뒤에 취소된 건이
+    예약파일('예약' 상태)과 취소파일 양쪽에 남는다. 동기간 = 예약파일 + 취소복원 이라서
+    이 건을 취소복원에서 또 더하면 두 번 잡힌다 → parse_yoy_adjustments 가 이 정보로 뺀다.
+
+    반환 {'ts': 최대 최초입력일시, 'date': 'YYYYMMDD', 'live': Counter(키), 'active': bool, 'pending': int}
+      active: 추출 시점에 투숙 전 '예약' 건이 남아 있음(연도 중에 뽑은 파일) → 보정 적용.
+              연말 뒤에 뽑은 파일은 추출 뒤 취소가 없으므로 손대지 않는다.
+    """
+    ts_max = ''
+    live = Counter()
+    sell_dates = Counter()
+    for fp in filepaths:
+        with open(fp, 'r', encoding='cp949', errors='replace') as f:
+            cm = {h.strip(): i for i, h in enumerate(f.readline().strip().split(';'))}
+            key_idx = [cm.get(c, -1) for c in _LIVE_KEY_COLS]
+            i_ts, i_pk = cm.get('최초입력일시', -1), cm.get('최초입력일자', -1)
+            i_st, i_sd = cm.get('예약상태', -1), cm.get('판매일자', -1)
+            if min(i_ts, i_pk, i_st, i_sd) < 0:
+                continue
+            need = max(i_ts, i_pk, i_st, i_sd)
+            for line in f:
+                p = line.rstrip('\n\r').split(';')
+                if len(p) <= need:
+                    continue
+                ts = p[i_ts].strip()
+                if ts > ts_max:
+                    ts_max = ts
+                st = p[i_st].strip()
+                if st == '퇴실':          # 이미 나간 박은 뒤에 취소될 수 없음
+                    continue
+                sd = p[i_sd].strip()
+                if st == '예약':
+                    sell_dates[sd[:8]] += 1
+                if p[i_pk].strip()[:8] > base_date_str:
+                    continue
+                if stay_prefix and not sd.startswith(stay_prefix):
+                    continue
+                live[tuple(p[i].strip() if 0 <= i < len(p) else '' for i in key_idx)] += 1
+    date = re.sub(r'\D', '', ts_max[:10])
+    pending = sum(v for d, v in sell_dates.items() if d > date)
+    return {'ts': ts_max, 'date': date, 'live': live, 'active': len(date) == 8 and pending >= 100,
+            'pending': pending}
+
+
+def parse_yoy_adjustments(filepath, base_date_str, adj_by_month, adj_by_prop, adj_by_segment=None, adj_by_prop_seg=None, adj_by_channel_seg=None, adj_by_prop_channel_seg=None, stay_prefix=None, extract=None, stats=None):
     """28/44 취소파일에서 동기간 보정값 추출 (OTB 세그먼트 기준).
 
     조건: 최초입력일자(col27) ≤ base_date_str AND 취소일자(col33) > base_date_str
     해당 건은 기준일 당시 예약 중이었으나 이후 취소된 것 → 보정값으로 합산
+    예약파일(parse_yoy_bookings)과 같은 규칙: 거래처(회원명=이용자명, Inbound 예외)·매출조정 제외,
+    REV = 1박객실료 × 객실수 ÷ 1.1.
+    extract(booking_extract_info)가 있으면 예약파일 추출 뒤에 취소된 건은 빼는다 —
+    추출 당시 예약파일에 살아 있어 이미 동기간에 들어가 있다. 추출 당일 취소는 예약파일에 같은 건이 있을 때만 뺀다.
+    stats(dict)에 뺀 객실수를 기록: dup_rn(이중 계산), filtered_rn(거래처·매출조정).
     """
     encodings = ['cp949', 'euc-kr', 'utf-8']
 
@@ -561,9 +617,14 @@ def parse_yoy_adjustments(filepath, base_date_str, adj_by_month, adj_by_prop, ad
                 idx_code      = col_map.get(code_col, -1)
                 idx_agent     = col_map.get('AGENT명', -1)
                 idx_pickup    = col_map.get('최초입력일자', -1)
+                idx_pickup_ts = col_map.get('최초입력일시', -1)
                 idx_cancel    = col_map.get('취소일자', -1)
                 idx_rooms     = col_map.get('객실수', -1)
                 idx_1night    = col_map.get('1박객실료', -1)
+                idx_member    = col_map.get('회원명', -1)
+                idx_user      = col_map.get('이용자명', -1)
+                key_idx       = [col_map.get(c, -1) for c in _LIVE_KEY_COLS]
+                use_extract   = bool(extract and extract.get('active'))
 
                 ok_count = 0
                 for line in f:
@@ -618,25 +679,52 @@ def parse_yoy_adjustments(filepath, base_date_str, adj_by_month, adj_by_prop, ad
                         rn = rooms if rooms > 0 else 1
                         rate_str  = parts[idx_1night].strip() if idx_1night >= 0 and idx_1night < plen else ''
                         night_rate = int(rate_str) if rate_str else 0
+                        # REV = 1박객실료 × 객실수 ÷ 1.1 (VAT 제외) — 예약파일·본 집계와 같은 정본 규칙
+                        rev = int(night_rate * rn / 1.1)
+
+                        # 거래처·매출조정 제거 — 예약파일(parse_yoy_bookings)과 같은 규칙
+                        member_name = parts[idx_member].strip() if 0 <= idx_member < plen else ''
+                        user_name   = parts[idx_user].strip()   if 0 <= idx_user < plen else ''
+                        if (member_name and user_name and member_name == user_name and code_num != '58') \
+                                or '매출조정' in member_name or '매출조정' in user_name:
+                            if stats is not None:
+                                stats['filtered_rn'] = stats.get('filtered_rn', 0) + rn
+                            continue
+
+                        # 예약파일 추출 뒤 취소 → 추출 당시 예약파일에 살아 있어 이미 동기간에 포함됨
+                        if use_extract:
+                            ts_in = parts[idx_pickup_ts].strip() if 0 <= idx_pickup_ts < plen else ''
+                            if ts_in and ts_in <= extract['ts']:
+                                cx = cancel_str[:8]
+                                dup = cx > extract['date']
+                                if not dup and cx == extract['date']:
+                                    k = tuple(parts[i].strip() if 0 <= i < plen else '' for i in key_idx)
+                                    if extract['live'].get(k, 0) > 0:
+                                        extract['live'][k] -= 1
+                                        dup = True
+                                if dup:
+                                    if stats is not None:
+                                        stats['dup_rn'] = stats.get('dup_rn', 0) + rn
+                                    continue
 
                         adj_by_month[stay_month]['rn']  += rn
-                        adj_by_month[stay_month]['rev'] += night_rate
+                        adj_by_month[stay_month]['rev'] += rev
                         adj_by_prop[prop_name][stay_month]['rn']  += rn
-                        adj_by_prop[prop_name][stay_month]['rev'] += night_rate
+                        adj_by_prop[prop_name][stay_month]['rev'] += rev
                         if adj_by_segment is not None:
                             adj_by_segment[segment][stay_month]['rn']  += rn
-                            adj_by_segment[segment][stay_month]['rev'] += night_rate
+                            adj_by_segment[segment][stay_month]['rev'] += rev
                         if adj_by_prop_seg is not None:
                             adj_by_prop_seg[prop_name][segment][stay_month]['rn']  += rn
-                            adj_by_prop_seg[prop_name][segment][stay_month]['rev'] += night_rate
+                            adj_by_prop_seg[prop_name][segment][stay_month]['rev'] += rev
                         if adj_by_channel_seg is not None:
                             channel_nm = extract_channel(agent_nm, code_num)
                             if channel_nm not in ('기타', '미분류'):
                                 adj_by_channel_seg[channel_nm][segment][stay_month]['rn']  += rn
-                                adj_by_channel_seg[channel_nm][segment][stay_month]['rev'] += night_rate
+                                adj_by_channel_seg[channel_nm][segment][stay_month]['rev'] += rev
                                 if adj_by_prop_channel_seg is not None:
                                     adj_by_prop_channel_seg[prop_name][channel_nm][segment][stay_month]['rn']  += rn
-                                    adj_by_prop_channel_seg[prop_name][channel_nm][segment][stay_month]['rev'] += night_rate
+                                    adj_by_prop_channel_seg[prop_name][channel_nm][segment][stay_month]['rev'] += rev
                         ok_count += 1
 
                     except (IndexError, ValueError):
@@ -1680,8 +1768,17 @@ def main():
         cancel_files = [fp for fp in txt_files
                         if fp.parent.name == year
                         and detect_file_type(fp.name) in ("28", "44")]
+        # 예약파일 추출 시점: 연도 중에 뽑은 재전송(예: 2025년분 = 2025-12-15 추출)이면 추출 뒤 취소분이
+        # 예약파일과 취소파일에 모두 있어 취소복원에서 빼야 한다 (booking_extract_info 참고).
+        adj_stats = {}
+        extract_cur = booking_extract_info(
+            [fp for fp in txt_files if fp.parent.name == year and detect_file_type(fp.name) in ("27", "43")],
+            base_date_str)
+        if extract_cur['active']:
+            logger.info(f"  {year}년 예약파일 추출 {extract_cur['ts']} (투숙 전 예약 {extract_cur['pending']:,}건) → 추출 뒤 취소분 취소복원 제외")
         for fpath in cancel_files:
-            parse_yoy_adjustments(str(fpath), base_date_str, adj_by_month, adj_by_prop, adj_by_segment, adj_by_prop_seg, adj_by_channel_seg, adj_by_prop_channel_seg)
+            parse_yoy_adjustments(str(fpath), base_date_str, adj_by_month, adj_by_prop, adj_by_segment, adj_by_prop_seg, adj_by_channel_seg, adj_by_prop_channel_seg,
+                                  extract=extract_cur, stats=adj_stats)
 
         # 연도 경계(익년 투숙분): 전년 블록은 익년 폴더도 같은 기준일로 읽는다.
         #   예) 2027-01 투숙의 전년 동기간 = 2026-01 투숙 중 2025 기준일까지 예약된 분 → 2026 폴더에 있음.
@@ -1689,10 +1786,15 @@ def main():
         next_year = str(int_year + 1)
         is_ly_block = (int_year == yesterday.year - 1)
         if is_ly_block:
+            extract_nxt = booking_extract_info(
+                [fp for fp in txt_files if fp.parent.name == next_year and detect_file_type(fp.name) in ("27", "43")],
+                base_date_str, stay_prefix=next_year)
             for fpath in [fp for fp in txt_files
                           if fp.parent.name == next_year
                           and detect_file_type(fp.name) in ("28", "44")]:
-                parse_yoy_adjustments(str(fpath), base_date_str, adj_by_month, adj_by_prop, adj_by_segment, adj_by_prop_seg, adj_by_channel_seg, adj_by_prop_channel_seg, stay_prefix=next_year)
+                parse_yoy_adjustments(str(fpath), base_date_str, adj_by_month, adj_by_prop, adj_by_segment, adj_by_prop_seg, adj_by_channel_seg, adj_by_prop_channel_seg, stay_prefix=next_year,
+                                      extract=extract_nxt, stats=adj_stats)
+        logger.info(f"  {year}년 취소복원 제외: 이중계산 {adj_stats.get('dup_rn', 0):,}실 · 거래처/매출조정 {adj_stats.get('filtered_rn', 0):,}실")
 
         # 해당 연도의 27/43 예약파일에서 최초입력일자 ≤ base_date인 건만 집계
         orig_by_prop_month = defaultdict(lambda: defaultdict(lambda: {'rn': 0, 'rev': 0}))
