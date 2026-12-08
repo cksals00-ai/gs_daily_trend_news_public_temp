@@ -274,6 +274,11 @@ def main():
         d7 = SheetCalc(feb, m, agg_of(hr, keep, lambda r: active_at(r, t_d7)), statics=False)
         now = SheetCalc(feb, m, agg_of(hr, keep, lambda r: active_at(r, t_now)), statics=False)
         chk = SheetCalc(feb, m, agg_of(hr, keep, lambda r: not r['cancelled'] and r['check_in']), statics=False)
+        # 누계(이번 달 1일~어제 이용분, 노쇼 제외) · 전년 같은 기간 — 주간회의 '당월 누계'
+        is_cur = ym == f'{as_of.year}-{as_of.month:02d}'
+        mtd_end, ly_mtd_end = t_d1, cut((as_of - timedelta(days=1)).replace(year=as_of.year - 1))
+        mtd = SheetCalc(feb, m, agg_of(hr, keep, lambda r: not r['cancelled'] and not r['no_show'] and r['Start date'] and r['Start date'] <= mtd_end), statics=False) if is_cur else None
+        ly_mtd = SheetCalc(feb, m, agg_of(ly_rows, keep, lambda r: not r['cancelled'] and not r['no_show'] and r['Start date'] and r['Start date'] <= ly_mtd_end), statics=False) if is_cur else None
         pc = plan.get(ym, {})
 
         for course, C in COLS.items():
@@ -335,6 +340,8 @@ def main():
                     'd1Pax': d1(f"{C['ap']}{r}") if has_book else None, 'd1Rev': d1(f"{C['ar']}{r}") if has_book else None,
                     'd7Pax': d7(f"{C['ap']}{r}") if has_book else None, 'd7Rev': d7(f"{C['ar']}{r}") if has_book else None,
                     'histNowPax': now(f"{C['ap']}{r}") if has_book else None, 'histNowRev': now(f"{C['ar']}{r}") if has_book else None,
+                    'mtdPax': mtd(f"{C['ap']}{r}") if mtd else None, 'mtdRev': mtd(f"{C['ar']}{r}") if mtd else None,
+                    'lyMtdPax': ly_mtd(f"{C['ap']}{r}") if ly_mtd else None, 'lyMtdRev': ly_mtd(f"{C['ar']}{r}") if ly_mtd else None,
                 })
 
     # 합계 행(카테고리보다 위)은 FCST = 하위 FCST 합 — 엑셀 소계 식과 같은 구성
@@ -371,7 +378,9 @@ def main():
             'dod': f'전일·전주 = 예약 생성·취소 시각으로 {t_d1:%m/%d}·{t_d7:%m/%d} 마감 온북을 다시 만든 값',
         },
         'excel': XLSX_NAME,
+        'mtdThrough': str(as_of - timedelta(days=1)),
     }
+    fill_last_week(a.out_dir / XLSX_NAME, idx, t_d7)
     (a.out_dir / 'guam_golf.json').write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     snap_dir = a.src_root.parent / 'gs_snapshots'
     snap_dir.mkdir(parents=True, exist_ok=True)
@@ -380,6 +389,33 @@ def main():
     (snap_dir / f'{as_of}.json').write_text(json.dumps(snap, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     print(f'[guam] 화면 데이터 {len(out_rows)}행 · 배수 {len(mult_rows)}개 · 스냅샷 {as_of}')
     return 0
+
+
+def fill_last_week(xlsx, idx, t_d7):
+    """엑셀 'Last Week' 칸(AY·BA 망길라오, BC·BE 탈로포포)과 비중 칸을 7일 전 온북으로 채운다.
+    원래 사람이 일주일 전 숫자를 붙여 넣던 칸 — vs. Yesterday(T·U·AD·AE) 수식이 이 값을 뺀다."""
+    wb = openpyxl.load_workbook(xlsx)
+    for ym, sheet in SHEETS.items():
+        if sheet not in wb.sheetnames or (ym, '망길라오', 11) not in idx:
+            continue
+        ws = wb[sheet]
+        for course, (cp, cs, cr, crs) in {'망길라오': ('AY', 'AZ', 'BA', 'BB'), '탈로포포': ('BC', 'BD', 'BE', 'BF')}.items():
+            base = idx.get((ym, course, 12), {})
+            bp, br = base.get('d7Pax'), base.get('d7Rev')
+            if bp is None:
+                continue
+            for r in ROWS:
+                x = idx.get((ym, course, r), {})
+                p, v = x.get('d7Pax'), x.get('d7Rev')
+                if p is None or ws[f'{cp}{r}'].value is None and r == 59:
+                    continue
+                ws[f'{cp}{r}'] = round(p)
+                ws[f'{cr}{r}'] = round(v, 2)
+                ws[f'{cs}{r}'] = (p / bp) if bp else 0
+                ws[f'{crs}{r}'] = (v / br) if br else 0
+        ws['AY6'] = f'Last Week = {t_d7:%m/%d} 마감 온북 (예약 생성·취소 시각으로 재구성)'
+    wb.calculation.fullCalcOnLoad = True
+    wb.save(xlsx)
 
 
 if __name__ == '__main__':

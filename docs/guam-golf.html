@@ -67,6 +67,13 @@ details.ref{background:var(--panel);border:1px solid var(--line);border-radius:1
 details.ref summary{cursor:pointer;font-weight:600;color:var(--muted)}
 details.ref[open] summary{color:var(--fg);margin-bottom:10px}
 .pill{display:inline-block;font-size:11px;padding:1px 7px;border-radius:9px;background:#3a3220;color:var(--gold);margin-left:6px;font-weight:600}
+.howto{margin-top:14px;background:var(--panel2);border:1px solid var(--line);border-left:3px solid var(--gold);border-radius:8px;padding:12px 14px;font-size:13.5px;line-height:1.65}
+.howto h3{margin:0 0 6px;font-size:14px;color:var(--gold)}
+.howto ol{margin:0;padding-left:20px}
+.howto .ex{margin-top:8px;padding:7px 10px;background:#11141a;border-radius:6px;font-variant-numeric:tabular-nums}
+.howto .ex b{color:var(--gold)}
+th.dt{color:var(--fg)}
+td.gap{border-left:1px solid #4a5263}
 @media(max-width:900px){.layout{grid-template-columns:1fr;padding:12px}aside.side{position:static}.months{grid-template-columns:repeat(6,1fr)}header.top .stamp{margin-left:0}}
 </style>
 </head>
@@ -113,10 +120,11 @@ details.ref[open] summary{color:var(--fg);margin-bottom:10px}
         <button type="button" data-v="USD" aria-pressed="true">달러</button>
         <button type="button" data-v="KRW" aria-pressed="false">원화</button>
       </div>
-      <small id="fx-note"></small>
+      <small id="fx-note">1 USD = 1,480원 고정 (주간회의 PPT와 같은 환율)</small>
     </section>
     <section class="side-box">
       <h2>표시</h2>
+      <label class="toggle">전일 대비도 보기<input type="checkbox" id="opt-d1"></label>
       <label class="toggle">객단가 (REV ÷ PAX)<input type="checkbox" id="opt-adr"></label>
       <label class="toggle">0인 행 숨기기<input type="checkbox" id="opt-zero" checked></label>
     </section>
@@ -138,7 +146,7 @@ details.ref[open] summary{color:var(--fg);margin-bottom:10px}
         </thead>
         <tbody id="t-3m"></tbody>
       </table></div>
-      <p class="note" id="note-3m"></p>
+      <div class="howto" id="howto-fcst"></div>
     </section>
 
     <section class="card" id="sec-partner">
@@ -178,14 +186,15 @@ const ROW_KO = {
   'J&J':'J&J (이전 거래처명)','JP':'일본','Website':'홈페이지','OTHERS':'기타','OTHERS INDIVIDUAL':'기타 개인',
   'OTHERS AGENCY':'기타 여행사','MILITARY':'군인','GROUP':'단체','GUAM MATE':'괌메이트','TOTO BOOKING':'TOTO BOOKING','FIRST TOUR':'FIRST TOUR (하나투어)'
 };
-let D = null, FX = null, saved = {}, savedMeta = {}, draft = {}, serverOK = null;
-const S = { course:'', ym:null, base:'11', cur:'USD', adr:false, hideZero:true };
+let D = null, saved = {}, savedMeta = {}, draft = {}, serverOK = null;
+const S = { course:'', ym:null, base:'11', cur:'USD', adr:false, hideZero:true, d1:false };
 const kids = {}, parentOf = {}, depth = {};
 
 // ── 숫자 표시 ───────────────────────────────────────────────
 const nf0 = new Intl.NumberFormat('ko-KR', {maximumFractionDigits:0});
 const nf1 = new Intl.NumberFormat('ko-KR', {minimumFractionDigits:1, maximumFractionDigits:1});
-const rate = () => (FX && FX.rate) || 1480;
+const RATE = 1480;            // 원화 환산 고정 환율 (주간회의 PPT와 같음)
+const rate = () => RATE;
 function money(usd){
   if (usd == null) return '<span class="na">—</span>';
   if (S.cur === 'KRW') return nf1.format(usd * rate() / 1e6);
@@ -212,6 +221,8 @@ function dlt(v, isMoney){
   return `<span class="${r > 0 ? 'up' : 'down'}">${r > 0 ? '▲' : '▼'}${body}</span>`;
 }
 const ymLabel = ym => `${ym.slice(2,4)}년 ${Number(ym.slice(5))}월`;
+function dayShift(iso, k){ const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + k); return d.toISOString().slice(0, 10); }
+const mmdd = iso => iso.slice(5).replace('-', '/');
 
 // ── 데이터 접근 ─────────────────────────────────────────────
 let IDX = {};
@@ -261,7 +272,26 @@ function render3m(){
   const tb = T.bn ? T.b : null, tf = T.fn ? T.f : null, tl = T.ln ? T.l : null;
   rows.push(`<tr class="total"><th>3개월 합계</th><td>${money(tb)}</td><td>${money(T.a)}</td><td>${ach(T.a,tb)}</td><td>${money(tf)}</td><td>${ach(tf,tb)}</td><td>${money(tl)}</td><td>${yoy(tf,tl)}</td></tr>`);
   $('t-3m').innerHTML = rows.join('');
-  $('note-3m').innerHTML = 'FCST = 실적(온북) × 전년 같은 날 기준 마감 배수(한국 회원·개인·여행사, 일본 개인·여행사, 기타, 현지별) · 저장한 FCST가 있으면 그 값. 배수는 맨 아래 「전망 기준」에서 확인할 수 있어요.';
+  renderHowto();
+}
+
+// FCST 추천 방법 — 화면에서 바로 읽히게, 실제 숫자 예시 포함
+function renderHowto(){
+  const start = D.months.find(m => m >= D.asOf.slice(0, 7)) || D.months[0];
+  const course = S.course || '망길라오';
+  let ex = null;
+  for (const x of D.multipliers.filter(m => m.month === start && m.course === course)) {
+    const c = cell(start, course, x.row);
+    if (c.actRev != null && c.fcstRev != null && (!ex || c.actRev > ex.c.actRev)) ex = {x, c};
+  }
+  const lyDay = mmdd(D.asOf);
+  const mu = v => money(v) + (S.cur === 'KRW' ? '백만원' : '');
+  $('howto-fcst').innerHTML = `<h3>FCST 추천은 이렇게 계산해요</h3><ol>
+    <li>작년 이맘때(${lyDay})에 잡혀 있던 예약이 작년 최종 마감 때 몇 배가 됐는지 봅니다 → <b>배수</b></li>
+    <li>올해 지금 잡혀 있는 예약(온북) × 배수 = <b>추천 FCST</b></li>
+    <li>배수는 골프장별·구분별(한국 회원·개인·여행사, 일본 개인·여행사, 기타, 현지)로 따로 구해요. 작년 이맘때 예약이 20명이 안 되는 구분은 아웃바운드 전체 배수를 써요.</li></ol>` +
+    (ex ? `<div class="ex">예) ${ymLabel(start)} ${course} ${ex.x.category}: 지금 온북 ${mu(ex.c.actRev)} × 배수 ${ex.x.revMult.toFixed(2)} = 추천 <b>${mu(ex.c.fcstRev)}</b> · 작년엔 ${lyDay} ${mu(ex.x.lyOtbRev)} → 마감 ${mu(ex.x.lyFinalRev)}</div>` : '') +
+    '<p style="margin:8px 0 0">추천은 출발점이에요. 골프장을 고르면 아래 거래처별 표에서 직접 고쳐 저장할 수 있고, 저장한 값이 화면·엑셀·PPT에 함께 들어가요. 구분별 배수 전체는 맨 아래 「전망 기준」에 있어요.</p>';
 }
 
 function visibleRows(ym){
@@ -281,10 +311,11 @@ function rowClass(m){ const d = depth[m.row] || 0; return d === 0 ? 'lv0' : d ==
 function renderPartner(){
   const ym = S.ym, st = D.monthStatus[ym];
   $('h-partner').textContent = `${ymLabel(ym)} 거래처별 실적·FCST`;
+  const closed = st === '마감';
   $('sub-partner').textContent = `${S.course || '망길라오+탈로포포'} · 매출 ${unit()} · 목표·전년은 엑셀 양식 값` +
     (st === '예약 자료 없음' ? ' · 이 달은 아직 예약 내보내기 범위 밖이라 실적·FCST가 없어요' : '') +
-    (S.course ? ' · FCST 칸에 달러로 입력하고 저장하세요' : ' · FCST 입력은 골프장을 하나 고르면 열려요');
-  const editable = !!S.course && serverOK !== false && st !== '예약 자료 없음';
+    (closed ? ' · 마감된 달이라 FCST = 최종 실적이에요' : S.course ? ' · FCST 칸에 달러로 입력하고 저장하세요' : ' · FCST 입력은 골프장을 하나 고르면 열려요');
+  const editable = !!S.course && serverOK !== false && st !== '예약 자료 없음' && !closed;
   $('t-partner').innerHTML = visibleRows(ym).map(m => {
     const b = sumField(ym, m.row, 'budgetRev'), a = sumField(ym, m.row, 'actRev'), l = sumField(ym, m.row, 'lyRev'), f = fc(ym, m.row);
     const leaf = !(kids[m.row] && kids[m.row].length);
@@ -302,23 +333,42 @@ function renderPartner(){
   updateSaveState();
 }
 
+// 예약 비교 — 구분별 「오늘 온북 | 1주 증감 | 1주 전 온북」 (전일은 사이드바에서 켜기) + 작년 같은 날 대비
 function renderCompare(){
-  const ym = S.ym;
-  $('h-compare').textContent = `${ymLabel(ym)} 예약 비교 · PAX / REV`;
-  $('sub-compare').innerHTML = `${S.course || '망길라오+탈로포포'} · ${unit()} · 전일·전주 = ${D.rules.dod.replace(/^전일·전주 = /, '')} · ▲ 늘어남 ▼ 줄어듦`;
-  const adr = S.adr;
-  $('th-compare').innerHTML = `<tr class="band"><th rowspan="2">구분 · 거래처</th><th colspan="${adr ? 3 : 2}">현재 온북</th><th colspan="2">전일 대비</th><th colspan="2">전주 대비</th><th colspan="${adr ? 3 : 2}">전년 마감</th><th colspan="2">전년비</th></tr>
-    <tr><th>PAX</th>${adr ? '<th>객단가</th>' : ''}<th>REV</th><th>PAX</th><th>REV</th><th>PAX</th><th>REV</th><th>PAX</th>${adr ? '<th>객단가</th>' : ''}<th>REV</th><th>PAX</th><th>REV</th></tr>`;
+  const ym = S.ym, adr = S.adr, wd = S.d1;
+  const g = (a, b) => (a == null || b == null) ? null : a - b;
+  const u = (rv, pv) => (rv == null || !pv) ? null : rv / pv;
+  const where = `${S.course || '망길라오+탈로포포'} · 인원(PAX)·매출(${unit()})`;
+  const live = sumField(ym, 11, 'd7Pax') != null;
+  if (!live) {   // 마감된 달·예약 자료 밖: 지난 온북이 없으니 실적과 전년만
+    $('h-compare').textContent = `${ymLabel(ym)} 실적 · 전년 비교`;
+    $('sub-compare').textContent = `${where} · ${D.monthStatus[ym] === '마감' ? '마감된 달이라 1주 증감 대신 최종 실적과 전년 실적을 비교해요' : '이 달은 아직 예약 자료 범위 밖이에요'}`;
+    $('th-compare').innerHTML = `<tr class="band"><th rowspan="2">구분 · 거래처</th><th colspan="${adr ? 3 : 2}">실적</th><th colspan="${adr ? 3 : 2}">전년 실적</th><th colspan="2">전년비</th></tr>
+      <tr><th>PAX</th>${adr ? '<th>객단가</th>' : ''}<th>REV</th><th>PAX</th>${adr ? '<th>객단가</th>' : ''}<th>REV</th><th>PAX</th><th>REV</th></tr>`;
+    $('t-compare').innerHTML = visibleRows(ym).map(m => {
+      const p = sumField(ym, m.row, 'actPax'), r = sumField(ym, m.row, 'actRev'), lp = sumField(ym, m.row, 'lyPax'), lr = sumField(ym, m.row, 'lyRev');
+      return `<tr class="${rowClass(m)}">${nameCell(m)}<td>${pax(p)}</td>${adr ? `<td>${money(u(r,p))}</td>` : ''}<td>${money(r)}</td>
+        <td class="gap">${pax(lp)}</td>${adr ? `<td>${money(u(lr,lp))}</td>` : ''}<td>${money(lr)}</td><td class="gap">${yoy(p,lp)}</td><td>${yoy(r,lr)}</td></tr>`;
+    }).join('');
+    return;
+  }
+  const t0 = mmdd(D.asOf), t7 = mmdd(dayShift(D.asOf, -7)), t1 = mmdd(dayShift(D.asOf, -1));
+  $('h-compare').textContent = `${ymLabel(ym)} 예약 비교 · 1주 증감`;
+  $('sub-compare').innerHTML = `${where} · 1주 증감 = ${t0} 온북 − ${t7} 온북(그날 하루 끝 기준) · 지난 온북은 예약 생성·취소 시각으로 다시 계산 · <span class="up">▲ 늘어남</span> <span class="down">▼ 줄어듦</span>`;
+  const n = wd ? 5 : 3;
+  const sub = `<th class="dt">${t0} 온북</th><th>1주 증감</th><th>${t7} 온북</th>` + (wd ? `<th>전일 증감</th><th>${t1} 온북</th>` : '');
+  $('th-compare').innerHTML = `<tr class="band"><th rowspan="2">구분 · 거래처</th><th colspan="${n}">인원 (PAX)</th><th colspan="${n}">매출 (${unit()})</th>` +
+    (adr ? '<th colspan="2">객단가</th>' : '') + `<th colspan="4">작년 같은 날(${t0}) 대비</th></tr>
+    <tr>${sub}${sub}` + (adr ? `<th>${t0}</th><th>작년</th>` : '') + '<th>작년 PAX</th><th>전년비</th><th>작년 REV</th><th>전년비</th></tr>';
   $('t-compare').innerHTML = visibleRows(ym).map(m => {
-    const p = sumField(ym, m.row, 'actPax'), r = sumField(ym, m.row, 'actRev');
-    const hn = sumField(ym, m.row, 'histNowPax'), hr = sumField(ym, m.row, 'histNowRev');
-    const d1p = sumField(ym, m.row, 'd1Pax'), d1r = sumField(ym, m.row, 'd1Rev'), d7p = sumField(ym, m.row, 'd7Pax'), d7r = sumField(ym, m.row, 'd7Rev');
-    const lp = sumField(ym, m.row, 'lyPax'), lr = sumField(ym, m.row, 'lyRev');
-    const g = (a, b) => (a == null || b == null) ? null : a - b;
-    const u = (rv, pv) => (rv == null || !pv) ? null : rv / pv;
-    return `<tr class="${rowClass(m)}">${nameCell(m)}<td>${pax(p)}</td>${adr ? `<td>${money(u(r,p))}</td>` : ''}<td>${money(r)}</td>
-      <td>${dlt(g(hn,d1p))}</td><td>${dlt(g(hr,d1r), true)}</td><td>${dlt(g(hn,d7p))}</td><td>${dlt(g(hr,d7r), true)}</td>
-      <td>${pax(lp)}</td>${adr ? `<td>${money(u(lr,lp))}</td>` : ''}<td>${money(lr)}</td><td>${yoy(p,lp)}</td><td>${yoy(r,lr)}</td></tr>`;
+    const f = k => sumField(ym, m.row, k);
+    const p = f('actPax'), r = f('actRev'), p7 = f('d7Pax'), r7 = f('d7Rev'), p1 = f('d1Pax'), r1 = f('d1Rev');
+    const lp = f('lyOtbPax'), lr = f('lyOtbRev');
+    return `<tr class="${rowClass(m)}">${nameCell(m)}` +
+      `<td>${pax(p)}</td><td>${dlt(g(p,p7))}</td><td>${pax(p7)}</td>` + (wd ? `<td>${dlt(g(p,p1))}</td><td>${pax(p1)}</td>` : '') +
+      `<td class="gap">${money(r)}</td><td>${dlt(g(r,r7), true)}</td><td>${money(r7)}</td>` + (wd ? `<td>${dlt(g(r,r1), true)}</td><td>${money(r1)}</td>` : '') +
+      (adr ? `<td class="gap">${money(u(r,p))}</td><td>${money(u(lr,lp))}</td>` : '') +
+      `<td class="gap">${pax(lp)}</td><td>${yoy(p,lp)}</td><td>${money(lr)}</td><td>${yoy(r,lr)}</td></tr>`;
   }).join('');
 }
 
@@ -420,20 +470,19 @@ seg('sel-month', v => { S.ym = v; render(); });
 seg('sel-base', v => { S.base = v; render3m(); renderSide(); });
 seg('sel-cur', v => { S.cur = v; render(); });
 $('opt-adr').addEventListener('change', e => { S.adr = e.target.checked; renderCompare(); });
+$('opt-d1').addEventListener('change', e => { S.d1 = e.target.checked; renderCompare(); });
 $('opt-zero').addEventListener('change', e => { S.hideZero = e.target.checked; renderPartner(); renderCompare(); });
 
 // ── 시작 ────────────────────────────────────────────────────
 (async function init(){
   const t = Date.now();
   D = await fetch('data/guam/guam_golf.json?t=' + t).then(r => r.json());
-  try { FX = await fetch('data/guam/fx.json?t=' + t).then(r => r.ok ? r.json() : null); } catch (_) { FX = null; }
   for (const x of D.rows) IDX[x.month + '|' + x.course + '|' + x.row] = x;
   for (const m of D.rowsMeta) { if (m.parent) { parentOf[m.row] = m.parent; (kids[m.parent] = kids[m.parent] || []).push(m.row); } }
   if (!parentOf[61]) { parentOf[61] = 13; (kids[13] = kids[13] || []).push(61); }
   for (const m of D.rowsMeta) { let d = 0, p = parentOf[m.row]; while (p) { d++; p = parentOf[p]; } depth[m.row] = d; }
   S.ym = D.months.find(m => m >= D.asOf.slice(0, 7)) || D.months[0];
   $('stamp').textContent = `예약 추출 ${D.extractedAt} · 매일 갱신`;
-  $('fx-note').textContent = FX && FX.rate ? `1 USD = ${nf1.format(FX.rate)}원 · ${FX.source || '하나은행 매매기준율'} ${FX.date || ''}` : '하나은행 매매기준율 준비 중 · 임시 1,480원';
   $('dl-xlsx').href = `data/guam/${encodeURIComponent(D.excel)}?v=${D.asOf.replace(/-/g, '')}`;
   $('dl-xlsx').setAttribute('download', `괌_DAILY_ON_BOOK_STATUS_${D.asOf}.xlsx`);
   render();
