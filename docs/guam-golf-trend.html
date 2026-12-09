@@ -221,7 +221,8 @@ function renderSummary(){
 }
 
 // ── 매일 예약량 / 매일 온북 (구분별) ───────────────────────
-function rowClass(m){ return m.depth === 0 ? 'lv0' : m.depth === 1 ? 'lv1' : !m.leaf ? 'lv2' : ''; }
+const dep = m => [61, 62, 63].includes(m.row) ? m.depth - 1 : m.depth;   // 중간 '현지'(13행) 숨김 → 아래 현지 한 단계 올림
+function rowClass(m){ const d = dep(m); return d === 0 ? 'lv0' : d === 1 ? 'lv1' : !m.leaf ? 'lv2' : ''; }
 function renderDaily(){
   const ym = S.ym, rev = S.metric === 'rev', n = T.dates.length, N = S.days;
   const idx = Array.from({length: N}, (_, i) => n - N + i);        // 보여줄 날짜 위치
@@ -230,13 +231,13 @@ function renderDaily(){
   $('sub-daily').textContent = `${S.course || '망길라오+탈로포포'} · ${rev ? '매출 ' + unitRev() : '인원 PAX'} · 지난 날짜 온북은 예약 생성·취소 시각으로 다시 계산 · 마지막 날은 ${T.extractedAt.slice(5).replace('-', '/')} 추출까지 · 토·일은 붉은 날짜`;
   $('th-daily').innerHTML = '<tr><th>구분 · 거래처</th>' + idx.map(i => `<th class="${isWeekend(T.dates[i]) ? 'we' : ''}">${dLabel(T.dates[i])}</th>`).join('') +
     `<th class="sum">${N}일 합계</th><th>오늘 온북</th></tr>`;
-  $('t-daily').innerHTML = D.rowsMeta.filter(m => !m.dup && !m.merged).map(m => {
+  $('t-daily').innerHTML = D.rowsMeta.filter(m => !m.dup && !m.merged && m.row !== 13).map(m => {
     const sr = series(ym, m.row);
-    if (!sr) return S.hideZero ? '' : `<tr class="${rowClass(m)}"><td class="name ind${Math.min(m.depth, 4)}">${m.ko}</td>${idx.map(() => '<td><span class="na">—</span></td>').join('')}<td class="sum"><span class="na">—</span></td><td><span class="na">—</span></td></tr>`;
+    if (!sr) return S.hideZero ? '' : `<tr class="${rowClass(m)}"><td class="name ind${Math.min(dep(m), 4)}">${m.ko}</td>${idx.map(() => '<td><span class="na">—</span></td>').join('')}<td class="sum"><span class="na">—</span></td><td><span class="na">—</span></td></tr>`;
     const vals = idx.map(i => net ? sr[i] - sr[i - 1] : sr[i]);
     const tot = sr[n - 1] - sr[n - 1 - N];
     if (S.hideZero && vals.every(v => Math.abs(v) < 0.5) && Math.abs(sr[n - 1]) < 0.5 && ![11, 12, 13].includes(m.row)) return '';
-    return `<tr class="${rowClass(m)}"><td class="name ind${Math.min(m.depth, 4)}">${m.ko}</td>` +
+    return `<tr class="${rowClass(m)}"><td class="name ind${Math.min(dep(m), 4)}">${m.ko}</td>` +
       vals.map(v => `<td>${net ? delta(v, rev) : num(v, rev)}</td>`).join('') +
       `<td class="sum">${delta(tot, rev)}</td><td>${num(sr[n - 1], rev)}</td></tr>`;
   }).join('');

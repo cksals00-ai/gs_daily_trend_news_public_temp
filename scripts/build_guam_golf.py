@@ -762,6 +762,7 @@ def add_partner_month_sheet(wb, idx, pm_months, status, mult_rows, as_of, extrac
     from openpyxl.utils import get_column_letter as L
     st = _styles()
     ws = wb.create_sheet('거래처별 월별')
+    ws.sheet_state = 'hidden'   # 지표 반영 방식 정리 전까지 숨김 (2026-12-09 사용자 지시)
     ws['A1'] = f'괌 골프 거래처별 월별 실적·온북·FCST · 매출(USD) · 기준일 {as_of} (예약 추출 {extracted:%m/%d %H:%M})'
     ws['A1'].font = st['title']
     ws['A2'] = ('지난 달 = 최종 실적(취소 제외) · 이번 달부터 = 지금 온북과 FCST(화면에서 저장한 값, 없으면 추천 = 온북 × 작년 같은 날 → 마감 배수) · '
