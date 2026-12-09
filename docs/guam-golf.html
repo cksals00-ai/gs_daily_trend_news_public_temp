@@ -131,7 +131,7 @@ td.gap{border-left:1px solid #4a5263}
     <nav class="side-box menu">
       <h2>메뉴</h2>
       <a class="on" href="guam-golf.html">온북·FCST</a>
-      <a id="menu-trend" href="guam-golf-trend.html">예약 추이 (전일·전주)</a>
+      <a id="menu-trend" href="guam-golf-trend.html">예약 추이 (매일·1주)</a>
     </nav>
   </aside>
 
@@ -154,8 +154,8 @@ td.gap{border-left:1px solid #4a5263}
       <p class="sub" id="sub-partner"></p>
       <div class="tw"><table>
         <thead>
-          <tr class="band"><th rowspan="2">구분 · 거래처</th><th rowspan="2">목표</th><th colspan="2">실적 (온북)</th><th colspan="2">FCST</th><th colspan="2">전년</th></tr>
-          <tr><th>실적</th><th>목표비</th><th>FCST</th><th>목표비</th><th>전년 마감</th><th>전년비 (FCST)</th></tr>
+          <tr class="band"><th rowspan="2">구분 · 거래처</th><th rowspan="2">목표</th><th colspan="2">실적 (온북)</th><th colspan="3">FCST</th><th colspan="2">전년</th></tr>
+          <tr><th>실적</th><th>목표비</th><th>FCST</th><th>목표비</th><th title="FCST − 지금 온북: 앞으로 더 받아야 할 예약">FCST까지 남은 금액</th><th>전년 마감</th><th>전년비 (FCST)</th></tr>
         </thead>
         <tbody id="t-partner"></tbody>
       </table></div>
@@ -212,6 +212,13 @@ function yoy(a, b){
   const p = (a / b - 1) * 100;
   if (Math.abs(p) < 0.5) return '<span class="muted">0%</span>';
   return `<span class="${p > 0 ? 'up' : 'down'}">${p > 0 ? '▲' : '▼'}${nf0.format(Math.abs(p))}%</span>`;
+}
+// FCST까지 남은 금액 = FCST − 지금 온북 (음수 = 이미 FCST를 넘음)
+function gapCell(f, a){
+  if (f == null || a == null) return '<span class="na">—</span>';
+  const g = f - a;
+  if (Math.abs(g) < 0.5) return '<span class="muted">0</span>';
+  return g > 0 ? money(g) : `<span class="down">초과 ${money(-g)}</span>`;
 }
 function dlt(v, isMoney){
   if (v == null) return '<span class="na">—</span>';
@@ -302,7 +309,7 @@ function visibleRows(ym){
   });
 }
 function nameCell(m){
-  const ko = ROW_KO[m.label] || m.label;
+  const ko = m.ko || ROW_KO[m.label] || m.label;
   const d = Math.min(depth[m.row] || 0, 4);
   return `<td class="name ind${d}">${ko}</td>`;
 }
@@ -312,10 +319,12 @@ function renderPartner(){
   const ym = S.ym, st = D.monthStatus[ym];
   $('h-partner').textContent = `${ymLabel(ym)} 거래처별 실적·FCST`;
   const closed = st === '마감';
-  $('sub-partner').textContent = `${S.course || '망길라오+탈로포포'} · 매출 ${unit()} · 목표·전년은 엑셀 양식 값` +
-    (st === '예약 자료 없음' ? ' · 이 달은 아직 예약 내보내기 범위 밖이라 실적·FCST가 없어요' : '') +
-    (closed ? ' · 마감된 달이라 FCST = 최종 실적이에요' : S.course ? ' · FCST 칸에 달러로 입력하고 저장하세요' : ' · FCST 입력은 골프장을 하나 고르면 열려요');
   const editable = !!S.course && serverOK !== false && st !== '예약 자료 없음' && !closed;
+  const budSrc = sumField(ym, 11, 'budgetRev') == null ? '목표 자료 없음' : ym >= '2027-03' ? '목표 = 27년 사업계획' : '목표 = 엑셀 양식';
+  const lySrc = (cell(ym, courses()[0], 11).lySource || '') === '엑셀 양식' ? '전년 = 엑셀 양식' : '전년 = 예약 이력 실적(취소 제외)';
+  $('sub-partner').textContent = `${S.course || '망길라오+탈로포포'} · 매출 ${unit()} · ${budSrc} · ${lySrc}` +
+    (st === '예약 자료 없음' ? ' · 이 달은 아직 예약 내보내기 범위 밖이라 실적·FCST가 없어요' : '') +
+    (closed ? ' · 마감된 달이라 FCST = 최종 실적이에요' : editable ? ' · FCST 칸에 달러로 입력하고 저장하세요' : st !== '예약 자료 없음' && !S.course ? ' · FCST 입력은 골프장을 하나 고르면 열려요' : '');
   $('t-partner').innerHTML = visibleRows(ym).map(m => {
     const b = sumField(ym, m.row, 'budgetRev'), a = sumField(ym, m.row, 'actRev'), l = sumField(ym, m.row, 'lyRev'), f = fc(ym, m.row);
     const leaf = !(kids[m.row] && kids[m.row].length);
@@ -328,7 +337,7 @@ function renderPartner(){
       fcCell = money(f);
     }
     const lyNote = (l == null && a) ? '<span class="na">신규</span>' : money(l);
-    return `<tr class="${rowClass(m)}">${nameCell(m)}<td>${money(b)}</td><td>${money(a)}</td><td>${ach(a,b)}</td><td>${fcCell}</td><td data-ach="${m.row}">${ach(f,b)}</td><td>${lyNote}</td><td data-yoy="${m.row}">${yoy(f,l)}</td></tr>`;
+    return `<tr class="${rowClass(m)}">${nameCell(m)}<td>${money(b)}</td><td>${money(a)}</td><td>${ach(a,b)}</td><td>${fcCell}</td><td data-ach="${m.row}">${ach(f,b)}</td><td data-gap="${m.row}">${closed ? '<span class="na">—</span>' : gapCell(f, a)}</td><td>${lyNote}</td><td data-yoy="${m.row}">${yoy(f,l)}</td></tr>`;
   }).join('');
   updateSaveState();
 }
@@ -443,6 +452,9 @@ $('t-partner').addEventListener('input', e => {
   }
   for (const td of $('t-partner').querySelectorAll('td[data-yoy]')) {
     const r = Number(td.dataset.yoy); td.innerHTML = yoy(fc(ym, r), sumField(ym, r, 'lyRev'));
+  }
+  for (const td of $('t-partner').querySelectorAll('td[data-gap]')) {
+    const r = Number(td.dataset.gap); td.innerHTML = gapCell(fc(ym, r), sumField(ym, r, 'actRev'));
   }
   updateSaveState();
 });

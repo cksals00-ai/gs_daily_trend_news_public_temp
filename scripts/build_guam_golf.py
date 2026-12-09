@@ -41,7 +41,15 @@ XLSX_NAME = '괌_DAILY_ON_BOOK_STATUS.xlsx'
 
 COURSES = {'망길라오': 'Sono Felice Country Club Mangilao', '탈로포포': 'Sono Felice Country Club Talofofo'}
 SHEETS = {'2026-09': 'Sep', '2026-10': 'Oct', '2026-11': 'Nov', '2026-12': 'Dec', '2027-01': 'Jan_2027', '2027-02': 'Feb_2027'}
-VIEW_MONTHS = ['2026-12'] + [f'2027-{m:02d}' for m in range(1, 13)]
+VIEW_MONTHS = [f'{y}-{m:02d}' for y in (2026, 2027) for m in range(1, 13)]
+TREND_DAYS = 15          # 일별 추이: 오늘 포함 15일(하루 끝 온북) → 매일 순증 14일
+DAILY_NAME = 'guam_golf_daily.json'
+# 화면·엑셀 공통 한글 행 이름 (엑셀 양식 영문 → 한글)
+ROW_KO = {
+    'TOTAL': '합계', 'OUT BOUND': '아웃바운드', 'LOCAL': '현지', 'KR': '한국', 'SONO MEMBER': '소노 회원', 'Sono Member': '소노 회원 (개인)',
+    'HANA TOUR': '하나투어', 'SONO STATION': '소노 스테이션', 'J&J MEMBER': 'J&J 회원', 'INDIVIDUAL': '개인', 'AGENCY': '여행사',
+    'J&J': 'J&J (이전 거래처명)', 'JP': '일본', 'Website': '홈페이지', 'OTHERS': '기타', 'OTHERS INDIVIDUAL': '기타 개인',
+    'OTHERS AGENCY': '기타 여행사', 'MILITARY': '군인', 'GROUP': '단체', 'GUAM MATE': '괌메이트', 'FIRST TOUR': 'FIRST TOUR (하나투어)'}
 ROWS = range(11, 64)
 # 망길라오 / 탈로포포 열: 목표 PAX·REV, 실적 PAX·REV, 전년 PAX·REV
 COLS = {'망길라오': dict(bp='L', br='M', ap='N', ar='P', lp='AG', lr='AH'),
@@ -245,6 +253,8 @@ def main():
     t_ly = cut(as_of.replace(year=as_of.year - 1))
     t_d1, t_d7 = cut(as_of - timedelta(days=1)), cut(as_of - timedelta(days=7))
     t_now = cut(as_of)
+    cm = f'{as_of.year}-{as_of.month:02d}'          # 이번 달 — 이전 달은 '마감'
+    trend_days = [as_of - timedelta(days=k) for k in range(TREND_DAYS - 1, -1, -1)]
     print(f'[guam] 예약 이력 {len(hist):,}행 · 전년 같은 시점 {t_ly:%Y-%m-%d} · 전일 {t_d1:%m/%d} · 전주 {t_d7:%m/%d}')
 
     by_ym = defaultdict(list)
@@ -256,7 +266,7 @@ def main():
     meta = row_meta(wbf['Dec'])
     plan_path = day_dir / '2027_괌_사업계획_비공개.json'
     plan = json.loads(plan_path.read_text(encoding='utf-8'))['monthly'] if plan_path.exists() else {}
-    out_rows, mult_rows, status = [], [], {}
+    out_rows, mult_rows, status, daily_rows = [], [], {}, []
 
     for ym in VIEW_MONTHS:
         y, m = map(int, ym.split('-'))
@@ -264,54 +274,64 @@ def main():
         ws = wbf[sheet] if sheet else feb
         ly_ym = ym_add(ym, -12)
         has_book = ym in yms_x
-        status[ym] = '엑셀 양식' if sheet else ('예약 자료' if has_book else '예약 자료 없음')
-        cur = SheetCalc(ws, m, agg_x if has_book else {}, statics=bool(sheet))
-        ly_rows = by_ym.get(ly_ym, [])
-        ly_final = SheetCalc(feb, m, agg_of(ly_rows, keep, lambda r: not r['cancelled'] and not r['no_show']), statics=False)
-        ly_otb = SheetCalc(feb, m, agg_of(ly_rows, keep, lambda r: active_at(r, t_ly)), statics=False)
+        past = ym < cm                       # 지난 달 = 마감(최종 실적)
+        live = has_book and not past         # 지금 예약이 쌓이는 달 = 1주 증감·일별 추이 대상
         hr = by_ym.get(ym, [])
-        d1 = SheetCalc(feb, m, agg_of(hr, keep, lambda r: active_at(r, t_d1)), statics=False)
-        d7 = SheetCalc(feb, m, agg_of(hr, keep, lambda r: active_at(r, t_d7)), statics=False)
-        now = SheetCalc(feb, m, agg_of(hr, keep, lambda r: active_at(r, t_now)), statics=False)
-        chk = SheetCalc(feb, m, agg_of(hr, keep, lambda r: not r['cancelled'] and r['check_in']), statics=False)
+        if past:
+            status[ym] = '마감'
+            src = agg_x if has_book else agg_of(hr, keep, lambda r: not r['cancelled'])
+        else:
+            status[ym] = '엑셀 양식' if sheet else ('예약 자료' if has_book else '예약 자료 없음')
+            src = agg_x if has_book else {}
+        cur = SheetCalc(ws, m, src, statics=bool(sheet))
+        ly_rows = by_ym.get(ly_ym, [])
+        # 전년 실적 = 취소 제외(노쇼 포함) — 엑셀 Actual 과 같은 기준 (25년 11월 망길라오 1,947명·$257,017 정확히 일치)
+        ly_final = SheetCalc(feb, m, agg_of(ly_rows, keep, lambda r: not r['cancelled']), statics=False)
+        ly_otb = SheetCalc(feb, m, agg_of(ly_rows, keep, lambda r: active_at(r, t_ly)), statics=False)
+        if live:
+            d1 = SheetCalc(feb, m, agg_of(hr, keep, lambda r: active_at(r, t_d1)), statics=False)
+            d7 = SheetCalc(feb, m, agg_of(hr, keep, lambda r: active_at(r, t_d7)), statics=False)
+            now = SheetCalc(feb, m, agg_of(hr, keep, lambda r: active_at(r, t_now)), statics=False)
+            chk = SheetCalc(feb, m, agg_of(hr, keep, lambda r: not r['cancelled'] and r['check_in']), statics=False)
+            days = [SheetCalc(feb, m, agg_of(hr, keep, lambda r, t=cut(dd): active_at(r, t)), statics=False) for dd in trend_days]
         # 누계(이번 달 1일~어제 이용분, 노쇼 제외) · 전년 같은 기간 — 주간회의 '당월 누계'
-        is_cur = ym == f'{as_of.year}-{as_of.month:02d}'
+        is_cur = ym == cm
         mtd_end, ly_mtd_end = t_d1, cut((as_of - timedelta(days=1)).replace(year=as_of.year - 1))
         mtd = SheetCalc(feb, m, agg_of(hr, keep, lambda r: not r['cancelled'] and not r['no_show'] and r['Start date'] and r['Start date'] <= mtd_end), statics=False) if is_cur else None
         ly_mtd = SheetCalc(feb, m, agg_of(ly_rows, keep, lambda r: not r['cancelled'] and not r['no_show'] and r['Start date'] and r['Start date'] <= ly_mtd_end), statics=False) if is_cur else None
         pc = plan.get(ym, {})
 
         for course, C in COLS.items():
-            # 카테고리 배수
-            mults = {}
-            for cr in CAT_ROWS + (12,):
-                lo_p, lo_r = ly_otb(f"{C['ap']}{cr}") or 0, ly_otb(f"{C['ar']}{cr}") or 0
-                lf_p, lf_r = ly_final(f"{C['ap']}{cr}") or 0, ly_final(f"{C['ar']}{cr}") or 0
-                ok = lo_p >= MIN_LY_OTB_PAX and lo_r > 0
-                mults[cr] = {'pax': lf_p / lo_p if ok else None, 'rev': lf_r / lo_r if ok else None,
-                             'lyOtbPax': lo_p, 'lyOtbRev': round(lo_r, 2), 'lyFinalPax': lf_p, 'lyFinalRev': round(lf_r, 2)}
-            base = mults[12] if mults[12]['rev'] else {'pax': 1.0, 'rev': 1.0}
-            for cr in CAT_ROWS:
-                mm = mults[cr]
-                used = mm if mm['rev'] else base
-                mult_rows.append({'month': ym, 'course': course, 'row': cr, 'category': CAT_NAME[cr],
-                                  'paxMult': round(used['pax'], 4), 'revMult': round(used['rev'], 4),
-                                  'fallback': None if mm['rev'] else '전년 같은 시점 온북이 적어 아웃바운드 전체 배수 사용',
-                                  **{k: mm[k] for k in ('lyOtbPax', 'lyOtbRev', 'lyFinalPax', 'lyFinalRev')}})
             mult_of = {}
-            for r in ROWS:
-                anc = r
-                while anc and anc not in CAT_ROWS:
-                    anc = meta[anc]['parent']
-                mult_of[r] = anc
+            if not past:
+                # 카테고리 배수 (전년 마감 ÷ 전년 같은 날 온북)
+                mults = {}
+                for cr in CAT_ROWS + (12,):
+                    lo_p, lo_r = ly_otb(f"{C['ap']}{cr}") or 0, ly_otb(f"{C['ar']}{cr}") or 0
+                    lf_p, lf_r = ly_final(f"{C['ap']}{cr}") or 0, ly_final(f"{C['ar']}{cr}") or 0
+                    ok = lo_p >= MIN_LY_OTB_PAX and lo_r > 0
+                    mults[cr] = {'pax': lf_p / lo_p if ok else None, 'rev': lf_r / lo_r if ok else None,
+                                 'lyOtbPax': lo_p, 'lyOtbRev': round(lo_r, 2), 'lyFinalPax': lf_p, 'lyFinalRev': round(lf_r, 2)}
+                base = mults[12] if mults[12]['rev'] else {'pax': 1.0, 'rev': 1.0}
+                for cr in CAT_ROWS:
+                    mm = mults[cr]
+                    used = mm if mm['rev'] else base
+                    mult_rows.append({'month': ym, 'course': course, 'row': cr, 'category': CAT_NAME[cr],
+                                      'paxMult': round(used['pax'], 4), 'revMult': round(used['rev'], 4),
+                                      'fallback': None if mm['rev'] else '전년 같은 시점 온북이 적어 아웃바운드 전체 배수 사용',
+                                      **{k: mm[k] for k in ('lyOtbPax', 'lyOtbRev', 'lyFinalPax', 'lyFinalRev')}})
+                for r in ROWS:
+                    anc = r
+                    while anc and anc not in CAT_ROWS:
+                        anc = meta[anc]['parent']
+                    mult_of[r] = anc
 
             for r in ROWS:
-                mt = meta[r]
                 act_p, act_r = cur(f"{C['ap']}{r}"), cur(f"{C['ar']}{r}")
+                if not past and not has_book:
+                    act_p = act_r = None                            # 예약 내보내기 범위 밖 — 0이 아니라 '자료 없음'
                 if sheet:
                     bud_p, bud_r = cur(f"{C['bp']}{r}"), cur(f"{C['br']}{r}")
-                    ly_p, ly_r = cur(f"{C['lp']}{r}"), cur(f"{C['lr']}{r}")
-                    ly_src = '엑셀 양식'
                 else:
                     bud_p, bud_r = None, None
                     pk = {11: 'play', 12: 'outbound', 14: 'outbound', 16: 'member', 21: 'direct', 22: 'agency'}.get(r)
@@ -322,27 +342,42 @@ def main():
                         bud_r = (cp['member'] + cp['agency'] + cp['direct']) / 100.0
                     elif r in (13, 61) and 'play' in cp and 'outbound' in cp:
                         bud_r = (cp['play'] - cp['outbound']) / 100.0
-                    ly_p, ly_r = ly_final(f"{C['ap']}{r}"), ly_final(f"{C['ar']}{r}")
-                    ly_src = '예약 이력 마감'
-                cat = mult_of[r]
+                if sheet and not past:
+                    ly_p, ly_r, ly_src = cur(f"{C['lp']}{r}"), cur(f"{C['lr']}{r}"), '엑셀 양식'
+                else:
+                    ly_p, ly_r, ly_src = ly_final(f"{C['ap']}{r}"), ly_final(f"{C['ar']}{r}"), '예약 이력 실적'
                 fc_p = fc_r = None
-                if act_p is not None and cat:
+                cat = mult_of.get(r)
+                if past:
+                    fc_p, fc_r = act_p, act_r                       # 마감된 달: FCST = 최종 실적
+                elif act_p is not None and cat:
                     mu = next(x for x in mult_rows if x['month'] == ym and x['course'] == course and x['row'] == cat)
                     fc_p, fc_r = act_p * mu['paxMult'], act_r * mu['revMult']
+                if live:
+                    c_p, c_r = chk(f"{C['ap']}{r}"), chk(f"{C['ar']}{r}")
+                    p1, r1 = d1(f"{C['ap']}{r}"), d1(f"{C['ar']}{r}")
+                    p7, r7 = d7(f"{C['ap']}{r}"), d7(f"{C['ar']}{r}")
+                    pn, rn = now(f"{C['ap']}{r}"), now(f"{C['ar']}{r}")
+                else:
+                    c_p = c_r = p1 = r1 = p7 = r7 = pn = rn = None
                 out_rows.append({
                     'month': ym, 'course': course, 'row': r,
                     'budgetPax': bud_p, 'budgetRev': bud_r,
                     'actPax': act_p, 'actRev': act_r,
-                    'checkinPax': chk(f"{C['ap']}{r}") if has_book else None, 'checkinRev': chk(f"{C['ar']}{r}") if has_book else None,
+                    'checkinPax': c_p, 'checkinRev': c_r,
                     'lyPax': ly_p, 'lyRev': ly_r, 'lySource': ly_src,
-                    'lyOtbPax': ly_otb(f"{C['ap']}{r}"), 'lyOtbRev': ly_otb(f"{C['ar']}{r}"),
+                    'lyOtbPax': None if past else ly_otb(f"{C['ap']}{r}"), 'lyOtbRev': None if past else ly_otb(f"{C['ar']}{r}"),
                     'fcstPax': fc_p, 'fcstRev': fc_r, 'fcstCategory': CAT_NAME.get(cat),
-                    'd1Pax': d1(f"{C['ap']}{r}") if has_book else None, 'd1Rev': d1(f"{C['ar']}{r}") if has_book else None,
-                    'd7Pax': d7(f"{C['ap']}{r}") if has_book else None, 'd7Rev': d7(f"{C['ar']}{r}") if has_book else None,
-                    'histNowPax': now(f"{C['ap']}{r}") if has_book else None, 'histNowRev': now(f"{C['ar']}{r}") if has_book else None,
+                    'd1Pax': p1, 'd1Rev': r1, 'd7Pax': p7, 'd7Rev': r7, 'histNowPax': pn, 'histNowRev': rn,
                     'mtdPax': mtd(f"{C['ap']}{r}") if mtd else None, 'mtdRev': mtd(f"{C['ar']}{r}") if mtd else None,
                     'lyMtdPax': ly_mtd(f"{C['ap']}{r}") if ly_mtd else None, 'lyMtdRev': ly_mtd(f"{C['ar']}{r}") if ly_mtd else None,
                 })
+                if live and not meta[r].get('dup'):
+                    ps = [dc(f"{C['ap']}{r}") for dc in days]
+                    rs = [dc(f"{C['ar']}{r}") for dc in days]
+                    if any(v for v in ps) or any(v for v in rs):
+                        daily_rows.append({'month': ym, 'course': course, 'row': r,
+                                           'pax': [round(v or 0) for v in ps], 'rev': [round(v or 0, 2) for v in rs]})
 
     # 합계 행(카테고리보다 위)은 FCST = 하위 FCST 합 — 엑셀 소계 식과 같은 구성
     idx = {(x['month'], x['course'], x['row']): x for x in out_rows}
@@ -366,39 +401,81 @@ def main():
             elif isinstance(v, float):
                 x[k] = round(v, 2)
 
+    # 행 이름(한글)·깊이 — 화면·엑셀 공통. 현지(13)는 엑셀에서 61행을 그대로 가져오므로 61의 부모로 둔다.
+    kids = defaultdict(list)
+    for r in ROWS:
+        if meta[r]['parent']:
+            kids[meta[r]['parent']].append(r)
+    if 61 not in kids[13]:
+        kids[13].append(61)
+    par = {c: p for p, cs in kids.items() for c in cs}
+    rows_meta = []
+    for r in ROWS:
+        d, q = 0, par.get(r)
+        while q:
+            d, q = d + 1, par.get(q)
+        rows_meta.append({**meta[r], 'parent': par.get(r), 'ko': ROW_KO.get(meta[r]['label'], meta[r]['label']), 'depth': d,
+                          'leaf': not kids.get(r)})
+    live_months = [ym for ym in VIEW_MONTHS if status[ym] != '마감' and (ym, '망길라오', 11) in idx and idx[(ym, '망길라오', 11)].get('d7Pax') is not None]
+
     data = {
         'asOf': str(as_of), 'extractedAt': f'{extracted:%Y-%m-%d %H:%M}',
-        'months': VIEW_MONTHS, 'monthStatus': status,
-        'rowsMeta': [meta[r] for r in ROWS], 'rows': out_rows, 'multipliers': mult_rows,
+        'months': VIEW_MONTHS, 'monthStatus': status, 'liveMonths': live_months,
+        'dates': {'d1': str(as_of - timedelta(days=1)), 'd7': str(as_of - timedelta(days=7))},
+        'rowsMeta': rows_meta, 'rows': out_rows, 'multipliers': mult_rows,
         'rules': {
-            'actual': '실적(온북) = 취소 제외 예약(체크인 + 남은 예약), 골프장만 — 엑셀 2026 Actual 과 같은 수식',
-            'fcst': 'FCST 추천 = 실적(온북) × 전년 같은 시점 배수(전년 마감 ÷ 전년 같은 날 온북), 카테고리·골프장별',
-            'ly': '전년 = 엑셀 양식 값(12~2월) · 3월 이후는 예약 이력의 전년 마감(취소·노쇼 제외)',
-            'budget': '목표 = 엑셀 양식(12~2월) · 3월 이후는 27년 사업계획(매출만)',
-            'dod': f'전일·전주 = 예약 생성·취소 시각으로 {t_d1:%m/%d}·{t_d7:%m/%d} 마감 온북을 다시 만든 값',
+            'actual': '실적(온북) = 취소 제외 예약(체크인 + 남은 예약), 골프장만 — 엑셀 2026 Actual 과 같은 수식 · 지난 달은 최종 실적',
+            'fcst': 'FCST 추천 = 실적(온북) × 전년 같은 시점 배수(전년 마감 ÷ 전년 같은 날 온북), 카테고리·골프장별 · 지난 달은 FCST = 실적',
+            'ly': '전년 = 엑셀 양식 값(26년 12월~27년 2월) · 그 밖의 달은 예약 이력의 전년 실적(취소 제외)',
+            'budget': '목표 = 엑셀 양식(26년 9월~27년 2월) · 27년 3월부터는 27년 사업계획(매출만) · 26년 1~8월은 목표 자료 없음',
+            'dod': f'1주 증감 = 오늘 온북 − {t_d7:%m/%d} 하루 끝 온북 · 전일 = {t_d1:%m/%d} 하루 끝 (예약 생성·취소 시각으로 다시 계산)',
         },
         'excel': XLSX_NAME,
         'mtdThrough': str(as_of - timedelta(days=1)),
     }
-    fill_last_week(a.out_dir / XLSX_NAME, idx, t_d7)
+    data['excelMap'] = finish_excel(a.out_dir / XLSX_NAME, idx, rows_meta, live_months, as_of, extracted, t_d1, t_d7)
     (a.out_dir / 'guam_golf.json').write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+    daily = {'asOf': str(as_of), 'extractedAt': data['extractedAt'], 'dates': [str(d) for d in trend_days],
+             'note': '각 날짜 하루 끝(23:59) 온북 — 예약 생성·취소 시각으로 다시 계산. 마지막 날은 추출 시각까지.',
+             'rows': daily_rows}
+    (a.out_dir / DAILY_NAME).write_text(json.dumps(daily, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     snap_dir = a.src_root.parent / 'gs_snapshots'
     snap_dir.mkdir(parents=True, exist_ok=True)
     snap = {'asOf': str(as_of), 'extractedAt': data['extractedAt'],
             'rows': [{k: x.get(k) for k in ('month', 'course', 'row', 'actPax', 'actRev')} for x in out_rows if x.get('actPax') is not None]}
     (snap_dir / f'{as_of}.json').write_text(json.dumps(snap, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
-    print(f'[guam] 화면 데이터 {len(out_rows)}행 · 배수 {len(mult_rows)}개 · 스냅샷 {as_of}')
+    print(f'[guam] 화면 데이터 {len(out_rows)}행 · 배수 {len(mult_rows)}개 · 일별 추이 {len(daily_rows)}행 · 스냅샷 {as_of}')
     return 0
 
 
-def fill_last_week(xlsx, idx, t_d7):
+USD_FMT = '#,##0;-#,##0;"-"'
+PCT_FMT = '0%;-0%;"-"'
+DELTA_FMT = '[Blue]"▲"#,##0;[Red]"▼"#,##0;0'
+GROW_FMT = '[Blue]"▲"0%;[Red]"▼"0%;0%'
+
+
+def finish_excel(xlsx, idx, rows_meta, live_months, as_of, extracted, t_d1, t_d7):
+    """매일 엑셀 마무리: ① 'Last Week' 칸 자동 채움 ② FCST 시트 ③ 예약비교 시트. 화면이 FCST 저장값을 넣을 칸 위치를 돌려준다."""
+    wb = openpyxl.load_workbook(xlsx)
+    fill_last_week(wb, idx, t_d7)
+    for name in ('FCST', '예약비교'):
+        if name in wb.sheetnames:
+            del wb[name]
+    emap = add_fcst_sheet(wb, idx, rows_meta, live_months, as_of, extracted)
+    add_compare_sheet(wb, idx, rows_meta, live_months, as_of, extracted, t_d1, t_d7)
+    wb.calculation.fullCalcOnLoad = True
+    wb.save(xlsx)
+    return emap
+
+
+def fill_last_week(wb, idx, t_d7):
     """엑셀 'Last Week' 칸(AY·BA 망길라오, BC·BE 탈로포포)과 비중 칸을 7일 전 온북으로 채운다.
     원래 사람이 일주일 전 숫자를 붙여 넣던 칸 — vs. Yesterday(T·U·AD·AE) 수식이 이 값을 뺀다."""
-    wb = openpyxl.load_workbook(xlsx)
     for ym, sheet in SHEETS.items():
         if sheet not in wb.sheetnames or (ym, '망길라오', 11) not in idx:
             continue
         ws = wb[sheet]
+        filled = False
         for course, (cp, cs, cr, crs) in {'망길라오': ('AY', 'AZ', 'BA', 'BB'), '탈로포포': ('BC', 'BD', 'BE', 'BF')}.items():
             base = idx.get((ym, course, 12), {})
             bp, br = base.get('d7Pax'), base.get('d7Rev')
@@ -413,9 +490,192 @@ def fill_last_week(xlsx, idx, t_d7):
                 ws[f'{cr}{r}'] = round(v, 2)
                 ws[f'{cs}{r}'] = (p / bp) if bp else 0
                 ws[f'{crs}{r}'] = (v / br) if br else 0
-        ws['AY6'] = f'Last Week = {t_d7:%m/%d} 마감 온북 (예약 생성·취소 시각으로 재구성)'
-    wb.calculation.fullCalcOnLoad = True
-    wb.save(xlsx)
+                filled = True
+        if filled:
+            ws['AY6'] = f'Last Week = {t_d7:%m/%d} 마감 온북 (예약 생성·취소 시각으로 재구성)'
+
+
+def _styles():
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    thin = Side(style='thin', color='BFBFBF')
+    return {
+        'hdr_fill': PatternFill('solid', fgColor='595959'), 'hdr_font': Font(bold=True, color='FFFFFF'),
+        'sub_fill': PatternFill('solid', fgColor='EDEDED'), 'top_fill': PatternFill('solid', fgColor='D9D9D9'),
+        'in_fill': PatternFill('solid', fgColor='FFF2CC'), 'bold': Font(bold=True), 'title': Font(bold=True, size=13),
+        'note': Font(color='595959', size=9), 'border': Border(left=thin, right=thin, top=thin, bottom=thin),
+        'center': Alignment(horizontal='center', vertical='center', wrap_text=True), 'Alignment': Alignment,
+    }
+
+
+def _ym_ko(ym):
+    return f'{ym[2:4]}년 {int(ym[5:])}월'
+
+
+def add_fcst_sheet(wb, idx, rows_meta, live_months, as_of, extracted):
+    """FCST 시트: 달별 블록 — 구분·거래처 × (망길라오 7칸 | 탈로포포 7칸 | 합계 6칸). 거래처(맨 아래 단계) FCST 칸은 노란색 = 고쳐도 되는 칸."""
+    from openpyxl.utils import get_column_letter as L
+    st = _styles()
+    ws = wb.create_sheet('FCST')
+    ws['A1'] = f'괌 골프 FCST · 매출(USD) · 기준일 {as_of} (예약 추출 {extracted:%m/%d %H:%M})'
+    ws['A1'].font = st['title']
+    ws['A2'] = ('FCST = 화면에서 저장한 값(FCST 기준 = 저장), 없으면 추천(지금 온북 × 작년 같은 날 → 마감 배수). '
+                '노란 칸을 고치면 소계·목표비·전년비가 다시 계산됩니다.')
+    ws['A2'].font = st['note']
+    groups = [('망길라오', 2, True), ('탈로포포', 9, True), ('합계 (망길라오+탈로포포)', 16, False)]
+    heads7 = ['목표', '실적(온북)', 'FCST', 'FCST 기준', '목표비', '전년 실적', '전년비']
+    heads6 = ['목표', '실적(온북)', 'FCST', '목표비', '전년 실적', '전년비']
+    ws.column_dimensions['A'].width = 30
+    for c in range(2, 22):
+        ws.column_dimensions[L(c)].width = 12
+    emap = {'sheet': 'FCST', 'cols': {'망길라오': {'fcst': 'D', 'src': 'E'}, '탈로포포': {'fcst': 'K', 'src': 'L'}}, 'rows': {}}
+    metas = [m for m in rows_meta if not m.get('dup')]
+    kids = defaultdict(list)
+    for m in metas:
+        if m['parent']:
+            kids[m['parent']].append(m['row'])
+    r0 = 4
+    for ym in live_months:
+        ws.cell(r0, 1, _ym_ko(ym)).font = st['title']
+        hr1, hr2 = r0 + 1, r0 + 2
+        ws.cell(hr1, 1, '구분 · 거래처')
+        ws.merge_cells(start_row=hr1, start_column=1, end_row=hr2, end_column=1)
+        for name, c0, seven in groups:
+            n = 7 if seven else 6
+            ws.cell(hr1, c0, name)
+            ws.merge_cells(start_row=hr1, start_column=c0, end_row=hr1, end_column=c0 + n - 1)
+            for i, h in enumerate(heads7 if seven else heads6):
+                ws.cell(hr2, c0 + i, h)
+        for rr in (hr1, hr2):
+            for c in range(1, 22):
+                cell = ws.cell(rr, c)
+                cell.fill, cell.font, cell.alignment, cell.border = st['hdr_fill'], st['hdr_font'], st['center'], st['border']
+        at = {}
+        r = hr2 + 1
+        for m in metas:
+            at[m['row']] = r
+            r += 1
+        for m in metas:
+            rr, row = at[m['row']], m['row']
+            lab = ws.cell(rr, 1, m['ko'])
+            lab.alignment = st['Alignment'](indent=min(m['depth'], 4))
+            leaf = not kids.get(row)
+            for course, c0 in (('망길라오', 2), ('탈로포포', 9)):
+                x = idx.get((ym, course, row), {})
+                B_, C_, D_, E_, F_, G_, H_ = (L(c0 + i) for i in range(7))
+                ws[f'{B_}{rr}'] = x.get('budgetRev')
+                ws[f'{C_}{rr}'] = x.get('actRev')
+                if leaf:
+                    v = x.get('fcstRev')
+                    ws[f'{D_}{rr}'] = round(v, 2) if v is not None else None
+                    ws[f'{D_}{rr}'].fill = st['in_fill']
+                    ws[f'{E_}{rr}'] = '추천' if v is not None else ''
+                    emap['rows'][f'{ym}|{row}'] = rr
+                else:
+                    ws[f'{D_}{rr}'] = '=SUM(' + ','.join(f'{D_}{at[k]}' for k in kids[row]) + ')'
+                ws[f'{F_}{rr}'] = f'=IF(N({B_}{rr})>0,{D_}{rr}/{B_}{rr},"")'
+                ws[f'{G_}{rr}'] = x.get('lyRev')
+                ws[f'{H_}{rr}'] = f'=IF(N({G_}{rr})>0,{D_}{rr}/{G_}{rr}-1,"")'
+                for col in (B_, C_, D_, G_):
+                    ws[f'{col}{rr}'].number_format = USD_FMT
+                ws[f'{F_}{rr}'].number_format = PCT_FMT
+                ws[f'{H_}{rr}'].number_format = GROW_FMT
+            # 합계
+            P_, Q_, R_, S_, T_, U_ = (L(16 + i) for i in range(6))
+            ws[f'{P_}{rr}'] = f'=SUM(B{rr},I{rr})'
+            ws[f'{Q_}{rr}'] = f'=SUM(C{rr},J{rr})'
+            ws[f'{R_}{rr}'] = f'=SUM(D{rr},K{rr})'
+            ws[f'{S_}{rr}'] = f'=IF({P_}{rr}>0,{R_}{rr}/{P_}{rr},"")'
+            ws[f'{T_}{rr}'] = f'=SUM(G{rr},N{rr})'
+            ws[f'{U_}{rr}'] = f'=IF({T_}{rr}>0,{R_}{rr}/{T_}{rr}-1,"")'
+            for col in (P_, Q_, R_, T_):
+                ws[f'{col}{rr}'].number_format = USD_FMT
+            ws[f'{S_}{rr}'].number_format = PCT_FMT
+            ws[f'{U_}{rr}'].number_format = GROW_FMT
+            fill = st['top_fill'] if m['depth'] == 0 else st['sub_fill'] if not leaf else None
+            for c in range(1, 22):
+                cell = ws.cell(rr, c)
+                cell.border = st['border']
+                if fill is not None and not (leaf and c in (4, 11)):
+                    cell.fill = fill
+                if not leaf:
+                    cell.font = st['bold']
+        r0 = r + 1
+    ws.freeze_panes = 'B4'
+    return emap
+
+
+def add_compare_sheet(wb, idx, rows_meta, live_months, as_of, extracted, t_d1, t_d7):
+    """예약비교 시트: 화면 '예약 비교'와 같은 숫자 — 달 × (망길라오 | 탈로포포 | 합계) 블록."""
+    from openpyxl.utils import get_column_letter as L
+    st = _styles()
+    ws = wb.create_sheet('예약비교')
+    t0, t1, t7 = f'{as_of:%m/%d}', f'{t_d1:%m/%d}', f'{t_d7:%m/%d}'
+    ws['A1'] = f'괌 골프 예약 비교 · 기준일 {as_of} (예약 추출 {extracted:%m/%d %H:%M}) · 인원(PAX)·매출(USD)'
+    ws['A1'].font = st['title']
+    ws['A2'] = (f'1주 증감 = {t0} 온북 − {t7} 하루 끝 온북 · 전일 = {t1} 하루 끝 · 지난 온북은 예약 생성·취소 시각으로 다시 계산 · '
+                f'작년 같은 날 = 작년 {t0} 온북 · 전년 실적 = 작년 같은 달 최종(엑셀 양식 값 또는 예약 이력)')
+    ws['A2'].font = st['note']
+    heads = [f'{t0} 온북 PAX', '1주 증감', f'{t7} PAX', '전일 증감', f'{t1} PAX',
+             f'{t0} 온북 REV', '1주 증감', f'{t7} REV', '전일 증감', f'{t1} REV', '객단가',
+             f'작년 {t0} PAX', '전년비', f'작년 {t0} REV', '전년비', '전년 실적 PAX', '전년 실적 REV', '체크인 PAX', '체크인 REV']
+    ws.column_dimensions['A'].width = 30
+    for c in range(2, 2 + len(heads)):
+        ws.column_dimensions[L(c)].width = 11
+    metas = [m for m in rows_meta if not m.get('dup')]
+    leafs = {m['row'] for m in metas if m.get('leaf', True)}
+
+    def val(ym, course, row, k):
+        cs = ('망길라오', '탈로포포') if course == '합계' else (course,)
+        vs = [idx.get((ym, c, row), {}).get(k) for c in cs]
+        vs = [v for v in vs if v is not None]
+        return sum(vs) if vs else None
+
+    r = 4
+    for ym in live_months:
+        for course in ('망길라오', '탈로포포', '합계'):
+            ws.cell(r, 1, f'{_ym_ko(ym)} · {course if course != "합계" else "합계 (망길라오+탈로포포)"}').font = st['title']
+            r += 1
+            ws.cell(r, 1, '구분 · 거래처')
+            for i, h in enumerate(heads):
+                ws.cell(r, 2 + i, h)
+            for c in range(1, 2 + len(heads)):
+                cell = ws.cell(r, c)
+                cell.fill, cell.font, cell.alignment, cell.border = st['hdr_fill'], st['hdr_font'], st['center'], st['border']
+            r += 1
+            for m in metas:
+                row = m['row']
+                g = lambda k: val(ym, course, row, k)
+                ws.cell(r, 1, m['ko']).alignment = st['Alignment'](indent=min(m['depth'], 4))
+                vals = {2: g('actPax'), 4: g('d7Pax'), 6: g('d1Pax'), 7: g('actRev'), 9: g('d7Rev'), 11: g('d1Rev'),
+                        13: g('lyOtbPax'), 15: g('lyOtbRev'), 17: g('lyPax'), 18: g('lyRev'), 19: g('checkinPax'), 20: g('checkinRev')}
+                for c, v in vals.items():
+                    ws.cell(r, c, round(v, 2) if isinstance(v, float) else v)
+                ws.cell(r, 3, f'=IF(COUNT(B{r},D{r})=2,B{r}-D{r},"")')
+                ws.cell(r, 5, f'=IF(COUNT(B{r},F{r})=2,B{r}-F{r},"")')
+                ws.cell(r, 8, f'=IF(COUNT(G{r},I{r})=2,G{r}-I{r},"")')
+                ws.cell(r, 10, f'=IF(COUNT(G{r},K{r})=2,G{r}-K{r},"")')
+                ws.cell(r, 12, f'=IF(N(B{r})>0,G{r}/B{r},"")')
+                ws.cell(r, 14, f'=IF(N(M{r})>0,B{r}/M{r}-1,"")')
+                ws.cell(r, 16, f'=IF(N(O{r})>0,G{r}/O{r}-1,"")')
+                for c in (2, 4, 6, 13, 17, 19):
+                    ws.cell(r, c).number_format = '#,##0;-#,##0;0'
+                for c in (7, 9, 11, 12, 15, 18, 20):
+                    ws.cell(r, c).number_format = USD_FMT
+                for c in (3, 5, 8, 10):
+                    ws.cell(r, c).number_format = DELTA_FMT
+                for c in (14, 16):
+                    ws.cell(r, c).number_format = GROW_FMT
+                fill = st['top_fill'] if m['depth'] == 0 else (st['sub_fill'] if row not in leafs else None)
+                for c in range(1, 2 + len(heads)):
+                    cell = ws.cell(r, c)
+                    cell.border = st['border']
+                    if fill is not None:
+                        cell.fill = fill
+                    if row not in leafs:
+                        cell.font = st['bold']
+                r += 1
+            r += 1
+    ws.freeze_panes = 'B4'
 
 
 if __name__ == '__main__':
