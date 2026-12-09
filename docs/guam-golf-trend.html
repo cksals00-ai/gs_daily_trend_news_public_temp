@@ -83,8 +83,8 @@ th.we{color:#ffb4a8}
         <button type="button" data-v="rev" aria-pressed="false">매출 (REV)</button>
       </div>
       <div class="seg" id="sel-cur" style="margin-top:8px">
-        <button type="button" data-v="USD" aria-pressed="true">달러</button>
-        <button type="button" data-v="KRW" aria-pressed="false">원화</button>
+        <button type="button" data-v="KRW" aria-pressed="true">원화</button>
+        <button type="button" data-v="USD" aria-pressed="false">달러</button>
       </div>
       <small>원화 = 1 USD 1,480원 고정</small>
     </section>
@@ -133,7 +133,7 @@ th.we{color:#ffb4a8}
         <thead><tr><th>거래처</th><th>1주 증감 (인원)</th><th>1주 증감 (매출)</th><th>지금 온북 (매출)</th><th>작년 같은 날 (매출)</th><th>전년비</th><th>FCST까지 남은 금액</th></tr></thead>
         <tbody id="t-watch"></tbody>
       </table></div>
-      <p class="tip">FCST는 온북·FCST 화면에서 저장한 값(없으면 추천)이에요. 거래처별 FCST를 저장하면 여기 남은 금액에도 바로 반영돼요. J&amp;J는 올해 「J&amp;J Marketing (2026 B2B)」·「J&amp;J 회원」으로 이름이 바뀌어 이 목록에서 뺐어요.</p>
+      <p class="tip">FCST는 온북·FCST 화면에서 저장한 값(없으면 추천)이에요. 거래처별 FCST를 저장하면 여기 남은 금액에도 바로 반영돼요. J&amp;J는 이전 거래처명과 합쳐서 봐요.</p>
     </section>
   </main>
 </div>
@@ -143,7 +143,7 @@ th.we{color:#ffb4a8}
 const $ = id => document.getElementById(id);
 const RATE = 1480;
 let D = null, T = null, saved = {}, rates = {};   // rates: 'YYYY-MM|구분행' → 반영률 (서버 키 9xx)
-const S = { course:'', ym:null, metric:'pax', cur:'USD', view:'net', days:7, hideZero:true };
+const S = { course:'', ym:null, metric:'pax', cur:'KRW', view:'net', days:7, hideZero:true };
 const nf0 = new Intl.NumberFormat('ko-KR', {maximumFractionDigits:0});
 const nf1 = new Intl.NumberFormat('ko-KR', {minimumFractionDigits:1, maximumFractionDigits:1});
 const ymLabel = ym => `${ym.slice(2,4)}년 ${Number(ym.slice(5))}월`;
@@ -230,7 +230,7 @@ function renderDaily(){
   $('sub-daily').textContent = `${S.course || '망길라오+탈로포포'} · ${rev ? '매출 ' + unitRev() : '인원 PAX'} · 지난 날짜 온북은 예약 생성·취소 시각으로 다시 계산 · 마지막 날은 ${T.extractedAt.slice(5).replace('-', '/')} 추출까지 · 토·일은 붉은 날짜`;
   $('th-daily').innerHTML = '<tr><th>구분 · 거래처</th>' + idx.map(i => `<th class="${isWeekend(T.dates[i]) ? 'we' : ''}">${dLabel(T.dates[i])}</th>`).join('') +
     `<th class="sum">${N}일 합계</th><th>오늘 온북</th></tr>`;
-  $('t-daily').innerHTML = D.rowsMeta.filter(m => !m.dup).map(m => {
+  $('t-daily').innerHTML = D.rowsMeta.filter(m => !m.dup && !m.merged).map(m => {
     const sr = series(ym, m.row);
     if (!sr) return S.hideZero ? '' : `<tr class="${rowClass(m)}"><td class="name ind${Math.min(m.depth, 4)}">${m.ko}</td>${idx.map(() => '<td><span class="na">—</span></td>').join('')}<td class="sum"><span class="na">—</span></td><td><span class="na">—</span></td></tr>`;
     const vals = idx.map(i => net ? sr[i] - sr[i - 1] : sr[i]);
@@ -256,7 +256,7 @@ function renderWatch(){
   $('sub-watch').textContent = `${S.course || '망길라오+탈로포포'} · 1주 동안 예약이 줄었거나(취소가 더 많음), 작년 같은 날보다 매출이 20% 넘게 적은 거래처 · 줄어든 순서`;
   const list = [];
   for (const m of D.rowsMeta) {
-    if (m.dup || !m.leaf || m.depth < 3 || m.label === 'J&J') continue;   // J&J = 올해 J&J Marketing(2026 B2B)·J&J 회원으로 이름이 바뀜 → 감소가 아님
+    if (m.dup || m.merged || !m.leaf || m.depth < 3) continue;   // J&J 이전 거래처명은 현재 행에 합쳐짐
     const p = sumF(ym, m.row, 'actPax'), p7 = sumF(ym, m.row, 'd7Pax'), r = sumF(ym, m.row, 'actRev'), r7 = sumF(ym, m.row, 'd7Rev');
     const lr = sumF(ym, m.row, 'lyOtbRev');
     if (p == null || p7 == null) continue;
@@ -307,7 +307,7 @@ async function loadSaved(){
   ]);
   for (const x of D.rows) IDX[`${x.month}|${x.course}|${x.row}`] = x;
   for (const x of T.rows) DIDX[`${x.month}|${x.course}|${x.row}`] = x;
-  for (const m of D.rowsMeta) if (m.parent) (kids[m.parent] = kids[m.parent] || []).push(m.row);
+  for (const m of D.rowsMeta) if (m.parent && !m.merged) (kids[m.parent] = kids[m.parent] || []).push(m.row);
   S.ym = D.liveMonths.find(m => m >= D.asOf.slice(0, 7)) || D.liveMonths[0];
   $('stamp').textContent = `예약 추출 ${T.extractedAt} · 매일 갱신`;
   render();

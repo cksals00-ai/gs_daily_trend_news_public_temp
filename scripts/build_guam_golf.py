@@ -62,7 +62,7 @@ MIN_LY_OTB_PAX = 20
 #   모두투어 = LT GUAM CORPORATION (E&F) · 퍼스트투어 = FIRST TOUR + LAND STAR TRAVEL · J&J = J&J Marketing(2026 B2B) + 이전 J&J
 PARTNER_GROUPS = [
     ('한국 여행사', '퍼스트투어 (FIRST TOUR + LAND STAR)', (37, 36)),
-    ('한국 여행사', 'J&J (2026 B2B + 이전 J&J)', (31, 23)),
+    ('한국 여행사', 'J&J (2026 B2B + 이전 거래처명)', (31,)),
     ('한국 여행사', '모두투어 (E&F)', (24,)),
     ('한국 여행사', 'TOTO BOOKING', (33,)),
     ('한국 여행사', 'NEW TTS TOUR', (26,)),
@@ -90,6 +90,28 @@ PARTNER_GROUPS = [
     ('현지', '군인', (63,)),
 ]
 PM_BACK, PM_AHEAD = 3, 2          # 거래처별 월별: 지난 3개월 + 이번 달 + 다음 2개월
+MERGE_ROWS = {31: (23,)}           # J&J: 이전 거래처명(23행) → 2026 B2B(31행)에 합쳐 한 줄로 (사용자 지시 2026-12-09)
+MERGED_KO = {31: 'J&J (2026 B2B + 이전 거래처명)'}
+ALLOC_PARENTS = (22, 40, 47)       # 거래처 목표 배분: 엑셀 양식에 거래처 목표가 없는 구분(한국 여행사·일본 개인·일본 여행사)
+SORT_PARENTS = (22, 47)            # 여행사 거래처는 실적(매출) 큰 순 (사용자 지시 2026-12-09)
+
+
+def order_metas(metas, idx, months):
+    """SORT_PARENTS 의 바로 아래 거래처를 그 달(들) 실적 합 큰 순으로 — 나머지 순서는 엑셀 양식 그대로."""
+    def tot(row):
+        return sum((idx.get((ym, c, row), {}).get('actRev') or 0) for ym in months for c in COLS)
+    out, done = [], set()
+    for m in metas:
+        pr = m.get('parent')
+        if pr in SORT_PARENTS:
+            if pr in done:
+                continue
+            sibs = [x for x in metas if x.get('parent') == pr]
+            out.extend(sorted(sibs, key=lambda x: -tot(x['row'])))
+            done.add(pr)
+        else:
+            out.append(m)
+    return out
 # 남은 성장 반영률: 기본 100%(작년 흐름 그대로). 추천 = 100%와 (올해 최근 4주 증가율 ÷ 작년 같은 4주 증가율)의 중간값
 #   — 50~150%, 5% 단위, 근거가 얇으면 100%. 추천은 화면에서 '추천 적용'으로만 반영(자동 적용 안 함 — 4주 비교도 흔들림이 큼)
 RATE_DAYS, RATE_MIN, RATE_MAX = 28, 0.5, 1.5
@@ -455,6 +477,58 @@ def main():
                 g(13)[k] = g(61)[k]
                 g(11)[k] = add(g(12)[k], g(13)[k])
 
+    # 31) J&J 합치기: 이전 거래처명 행 값을 현재 행에 더하고 이전 행은 비움
+    NUM = ('budgetPax', 'budgetRev', 'actPax', 'actRev', 'checkinPax', 'checkinRev', 'lyPax', 'lyRev', 'lyOtbPax', 'lyOtbRev',
+           'fcstPax', 'fcstRev', 'd1Pax', 'd1Rev', 'd7Pax', 'd7Rev', 'histNowPax', 'histNowRev', 'mtdPax', 'mtdRev', 'lyMtdPax', 'lyMtdRev')
+    for ym in VIEW_MONTHS:
+        for course in COLS:
+            for dst, srcs in MERGE_ROWS.items():
+                xd = idx[(ym, course, dst)]
+                for sr in srcs:
+                    xs = idx[(ym, course, sr)]
+                    for k in NUM:
+                        va, vb = xd.get(k), xs.get(k)
+                        if vb is not None:
+                            xd[k] = vb if va is None else va + vb
+                        xs[k] = None
+                    if xs.get('lySource') and not xd.get('lySource'):
+                        xd['lySource'] = xs['lySource']
+    for dst, srcs in MERGE_ROWS.items():
+        for key_ in {(d['month'], d['course']) for d in daily_rows}:
+            parts = [d for d in daily_rows if (d['month'], d['course']) == key_ and d['row'] in (dst, *srcs)]
+            if len(parts) > 1 or (parts and parts[0]['row'] != dst):
+                tgt = {'month': key_[0], 'course': key_[1], 'row': dst,
+                       'pax': [sum(v) for v in zip(*[d['pax'] for d in parts])], 'rev': [round(sum(v), 2) for v in zip(*[d['rev'] for d in parts])]}
+                daily_rows[:] = [d for d in daily_rows if d not in parts] + [tgt]
+
+    # 30) 거래처 목표 = 구분 목표 × 비중(올해 온북 비중·전년 마감 비중의 평균) — 양식에 거래처 목표가 없는 구분만
+    child = defaultdict(list)
+    for r in ROWS:
+        if meta[r]['parent']:
+            child[meta[r]['parent']].append(r)
+    merged_away = {s_ for v in MERGE_ROWS.values() for s_ in v}
+    for ym in VIEW_MONTHS:
+        for course in COLS:
+            for pr in ALLOC_PARENTS:
+                px = idx[(ym, course, pr)]
+                kids_ = [c for c in child[pr] if c not in merged_away]
+                if px.get('budgetRev') is None or any(idx[(ym, course, c)].get('budgetRev') is not None for c in kids_):
+                    continue
+                oa = {c: idx[(ym, course, c)].get('actRev') or 0 for c in kids_}
+                ol = {c: idx[(ym, course, c)].get('lyRev') or 0 for c in kids_}
+                sa, sl = sum(oa.values()), sum(ol.values())
+                if sa <= 0 and sl <= 0:
+                    continue
+                for c in kids_:
+                    shares = [v for v in ((oa[c] / sa) if sa > 0 else None, (ol[c] / sl) if sl > 0 else None) if v is not None]
+                    w = sum(shares) / len(shares)
+                    xc = idx[(ym, course, c)]
+                    xc['budgetRev'] = round(px['budgetRev'] * w, 2)
+                    if px.get('budgetPax') is not None:
+                        xc['budgetPax'] = round(px['budgetPax'] * w, 1)
+                    xc['budgetSource'] = '배분'
+                    xc['budgetShare'] = round(w, 4)
+
     for x in out_rows:
         for k, v in list(x.items()):
             if v is None:
@@ -475,8 +549,8 @@ def main():
         d, q = 0, par.get(r)
         while q:
             d, q = d + 1, par.get(q)
-        rows_meta.append({**meta[r], 'parent': par.get(r), 'ko': ROW_KO.get(meta[r]['label'], meta[r]['label']), 'depth': d,
-                          'leaf': not kids.get(r)})
+        rows_meta.append({**meta[r], 'parent': par.get(r), 'ko': MERGED_KO.get(r, ROW_KO.get(meta[r]['label'], meta[r]['label'])), 'depth': d,
+                          'leaf': not kids.get(r), **({'merged': True} if r in {s_ for v in MERGE_ROWS.values() for s_ in v} else {})})
     live_months = [ym for ym in VIEW_MONTHS if status[ym] != '마감' and (ym, '망길라오', 11) in idx and idx[(ym, '망길라오', 11)].get('d7Pax') is not None]
 
     data = {
@@ -602,7 +676,7 @@ def add_fcst_sheet(wb, idx, rows_meta, live_months, as_of, extracted, mult_rows=
     emap = {'sheet': 'FCST', 'cols': {'망길라오': {'fcst': 'D', 'src': 'E', 'note': 'F'}, '탈로포포': {'fcst': 'L', 'src': 'M', 'note': 'N'}}, 'rows': {}}
     mult = {(m['month'], m['course'], m['category']): m for m in mult_rows}
     rate = {(x['month'], x['category']): x['recRate'] for x in rate_rows}
-    metas = [m for m in rows_meta if not m.get('dup')]
+    metas = [m for m in rows_meta if not m.get('dup') and not m.get('merged')]
     kids = defaultdict(list)
     for m in metas:
         if m['parent']:
@@ -623,10 +697,11 @@ def add_fcst_sheet(wb, idx, rows_meta, live_months, as_of, extracted, mult_rows=
                 cell = ws.cell(rr, c)
                 cell.fill, cell.font, cell.alignment, cell.border = st['hdr_fill'], st['hdr_font'], st['center'], st['border']
         at, r = {}, hr2 + 1
-        for m in metas:
+        ordered = order_metas(metas, idx, [ym])
+        for m in ordered:
             at[m['row']] = r
             r += 1
-        for m in metas:
+        for m in ordered:
             rr, row = at[m['row']], m['row']
             ws.cell(rr, 1, m['ko']).alignment = st['Alignment'](indent=min(m['depth'], 4))
             leaf = not kids.get(row)
@@ -730,7 +805,15 @@ def add_partner_month_sheet(wb, idx, pm_months, status, mult_rows, as_of, extrac
     emap = {'sheet': '거래처별 월별', 'fc': {}, 'note': {}}
     r = h2 + 1
     cur_cat = None
-    for cat, name, rows in PARTNER_GROUPS:
+    def gsum(rows):
+        return sum((idx.get((ym, c, x), {}).get('actRev') or 0) for ym in pm_months for c in COLS for x in rows)
+    ordered_groups = []
+    for cat in dict.fromkeys(g[0] for g in PARTNER_GROUPS):
+        gs = [g for g in PARTNER_GROUPS if g[0] == cat]
+        if cat.endswith('여행사'):
+            gs = sorted(gs, key=lambda g: (g[1].startswith('그 밖의'), -gsum(g[2])))
+        ordered_groups.extend(gs)
+    for cat, name, rows in ordered_groups:
         def tot(ym, course, f):
             vs = [idx.get((ym, course, x), {}).get(f) for x in rows]
             vs = [v for v in vs if v is not None]
@@ -811,7 +894,7 @@ def add_compare_sheet(wb, idx, rows_meta, live_months, as_of, extracted, t_d1, t
     ws.column_dimensions['A'].width = 30
     for c in range(2, 2 + len(heads)):
         ws.column_dimensions[L(c)].width = 11
-    metas = [m for m in rows_meta if not m.get('dup')]
+    metas = [m for m in rows_meta if not m.get('dup') and not m.get('merged')]
     leafs = {m['row'] for m in metas if m.get('leaf', True)}
 
     def val(ym, course, row, k):
@@ -832,7 +915,7 @@ def add_compare_sheet(wb, idx, rows_meta, live_months, as_of, extracted, t_d1, t
                 cell = ws.cell(r, c)
                 cell.fill, cell.font, cell.alignment, cell.border = st['hdr_fill'], st['hdr_font'], st['center'], st['border']
             r += 1
-            for m in metas:
+            for m in order_metas(metas, idx, [ym]):
                 row = m['row']
                 g = lambda k: val(ym, course, row, k)
                 ws.cell(r, 1, m['ko']).alignment = st['Alignment'](indent=min(m['depth'], 4))

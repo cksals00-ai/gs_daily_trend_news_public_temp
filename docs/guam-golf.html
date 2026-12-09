@@ -79,6 +79,7 @@ details.ref[open] summary{color:var(--fg);margin-bottom:10px}
 .howto .ex b{color:var(--gold)}
 th.dt{color:var(--fg)}
 td.gap{border-left:1px solid #4a5263}
+span.alloc{border-bottom:1px dotted var(--muted);cursor:help}
 .rates{margin-top:14px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
 .rates h3{margin:0 0 8px;font-size:14px;color:var(--gold)}
 .rates h3 .muted{font-size:12px;font-weight:400}
@@ -137,8 +138,8 @@ table.pm td.fcv{color:var(--gold);font-weight:600}
     <section class="side-box">
       <h2>통화</h2>
       <div class="seg" id="sel-cur">
-        <button type="button" data-v="USD" aria-pressed="true">달러</button>
-        <button type="button" data-v="KRW" aria-pressed="false">원화</button>
+        <button type="button" data-v="KRW" aria-pressed="true">원화</button>
+        <button type="button" data-v="USD" aria-pressed="false">달러</button>
       </div>
       <small id="fx-note">1 USD = 1,480원 고정 (주간회의 PPT와 같은 환율)</small>
     </section>
@@ -195,7 +196,7 @@ table.pm td.fcv{color:var(--gold);font-weight:600}
         <thead id="th-pm"></thead>
         <tbody id="t-pm"></tbody>
       </table></div>
-      <p class="note">거래처 묶음: 퍼스트투어 = FIRST TOUR + LAND STAR TRAVEL · J&amp;J = J&amp;J Marketing(2026 B2B) + 이전 J&amp;J · 모두투어 = LT GUAM CORPORATION(E&amp;F). FCST·사유는 위 거래처 표에서 골프장을 고르고 고친 뒤 저장하면 여기와 엑셀에 같이 들어가요.</p>
+      <p class="note">거래처 묶음: 퍼스트투어 = FIRST TOUR + LAND STAR TRAVEL · J&amp;J = J&amp;J Marketing(2026 B2B) + 이전 거래처명(합쳐서 한 줄) · 모두투어 = LT GUAM CORPORATION(E&amp;F) · 여행사는 실적 큰 순. FCST·사유는 위 거래처 표에서 골프장을 고르고 고친 뒤 저장하면 여기와 엑셀에 같이 들어가요.</p>
     </section>
 
     <section class="card" id="sec-compare">
@@ -225,7 +226,7 @@ const ROW_KO = {
 let D = null, saved = {}, savedMeta = {}, draft = {}, serverOK = null;
 let savedNote = {}, draftNote = {};   // FCST 사유 (서버 저장)
 let rateSaved = {}, rateDraft = {};   // 남은 성장 반영률 (구분×월, 두 골프장 공통) — 서버 키 YYYY-MM|골프장|9xx
-const S = { course:'', ym:null, base:'11', cur:'USD', adr:false, hideZero:true, d1:false };
+const S = { course:'', ym:null, base:'11', cur:'KRW', adr:false, hideZero:true, d1:false };
 const kids = {}, parentOf = {}, depth = {};
 
 // ── 숫자 표시 ───────────────────────────────────────────────
@@ -384,8 +385,19 @@ function renderHowto(){
     '<p style="margin:8px 0 0">추천은 출발점이에요. 골프장을 고르면 아래 거래처별 표에서 직접 고쳐 저장할 수 있고, 저장한 값이 화면·엑셀·PPT에 함께 들어가요. 구분별 배수 전체는 맨 아래 「전망 기준」에 있어요.</p>';
 }
 
+const SORT_PARENTS = [22, 47];   // 여행사 거래처: 실적(매출) 큰 순
+function sortAgencies(list, ym){
+  const out = [], done = new Set();
+  for (const m of list) {
+    if (!SORT_PARENTS.includes(m.parent)) { out.push(m); continue; }
+    if (done.has(m.parent)) continue;
+    out.push(...list.filter(x => x.parent === m.parent).sort((a, b) => (sumField(ym, b.row, 'actRev') || 0) - (sumField(ym, a.row, 'actRev') || 0)));
+    done.add(m.parent);
+  }
+  return out;
+}
 function visibleRows(ym){
-  return D.rowsMeta.filter(m => !m.dup).filter(m => {
+  return sortAgencies(D.rowsMeta.filter(m => !m.dup && !m.merged), ym).filter(m => {
     if (!S.hideZero) return true;
     const vals = ['budgetRev','actRev','lyRev','fcstRev'].map(f => sumField(ym, m.row, f));
     return vals.some(v => v != null && Math.abs(v) >= 0.5) || [11,12,13,15,39,61].includes(m.row);
@@ -405,7 +417,8 @@ function renderPartner(){
   const editable = !!S.course && serverOK !== false && st !== '예약 자료 없음' && !closed;
   const budSrc = sumField(ym, 11, 'budgetRev') == null ? '목표 자료 없음' : ym >= '2027-03' ? '목표 = 27년 사업계획' : '목표 = 엑셀 양식';
   const lySrc = (cell(ym, courses()[0], 11).lySource || '') === '엑셀 양식' ? '전년 = 엑셀 양식' : '전년 = 예약 이력 실적(취소 제외)';
-  $('sub-partner').textContent = `${S.course || '망길라오+탈로포포'} · 매출 ${unit()} · ${budSrc} · ${lySrc}` +
+  const anyAlloc = D.rows.some(x => x.month === ym && x.budgetSource === '배분');
+  $('sub-partner').textContent = `${S.course || '망길라오+탈로포포'} · 매출 ${unit()} · ${budSrc}${anyAlloc ? ' (여행사·일본 개인 거래처 목표 = 구분 목표 × 비중[올해 온북·전년 마감 비중 평균], 밑줄 점선)' : ''} · ${lySrc}` +
     (st === '예약 자료 없음' ? ' · 이 달은 아직 예약 내보내기 범위 밖이라 실적·FCST가 없어요' : '') +
     (closed ? ' · 마감된 달이라 FCST = 최종 실적이에요' : editable ? ` · FCST 칸에 ${S.cur === 'KRW' ? '백만원(1,480원 환산)' : '달러'}으로 입력하고 저장하세요` : st !== '예약 자료 없음' && !S.course ? ' · FCST 입력은 골프장을 하나 고르면 열려요' : '');
   $('t-partner').innerHTML = visibleRows(ym).map(m => {
@@ -420,7 +433,10 @@ function renderPartner(){
       fcCell = money(f);
     }
     const lyNote = (l == null && a) ? '<span class="na">신규</span>' : money(l);
-    return `<tr class="${rowClass(m)}">${nameCell(m)}<td>${money(b)}</td><td>${money(a)}</td><td>${ach(a,b)}</td><td>${fcCell}</td><td data-ach="${m.row}">${ach(f,b)}</td><td data-gap="${m.row}">${closed ? '<span class="na">—</span>' : gapCell(f, a)}</td><td>${lyNote}</td><td data-yoy="${m.row}">${yoy(f,l)}</td>${noteCell(ym, m.row, editable, leaf)}</tr>`;
+    const alloc = courses().some(c => cell(ym, c, m.row).budgetSource === '배분');
+    const sh = S.course ? cell(ym, S.course, m.row).budgetShare : null;
+    const budCell = alloc ? `<span class="alloc" title="구분 목표 × 비중${sh != null ? ' ' + nf0.format(sh * 100) + '%' : ''} (올해 온북 비중·전년 마감 비중 평균)">${money(b)}</span>` : money(b);
+    return `<tr class="${rowClass(m)}">${nameCell(m)}<td>${budCell}</td><td>${money(a)}</td><td>${ach(a,b)}</td><td>${fcCell}</td><td data-ach="${m.row}">${ach(f,b)}</td><td data-gap="${m.row}">${closed ? '<span class="na">—</span>' : gapCell(f, a)}</td><td>${lyNote}</td><td data-yoy="${m.row}">${yoy(f,l)}</td>${noteCell(ym, m.row, editable, leaf)}</tr>`;
   }).join('');
   updateSaveState();
 }
@@ -549,8 +565,11 @@ function renderPM(){
   }
   $('th-pm').innerHTML = h1 + '</tr>' + h2 + '</tr>';
   const ncol = 2 + ms.reduce((n, ym) => n + (open(ym) ? 2 : 1), 0);
+  const gsum = g => ms.reduce((t, ym) => t + (grpVal(ym, BOTH, g.rows, 'actRev') || 0), 0);
+  const cats = [...new Set(groups.map(g => g.category))];
+  const ordered = cats.flatMap(c => { const gs = groups.filter(g => g.category === c); return c.endsWith('여행사') ? gs.slice().sort((a, b) => (a.name.startsWith('그 밖의') - b.name.startsWith('그 밖의')) || (gsum(b) - gsum(a))) : gs; });
   let html = '', cat = null;
-  for (const g of groups) {
+  for (const g of ordered) {
     const has = ms.some(ym => (grpVal(ym, BOTH, g.rows, 'actRev') || 0) > 0.5 || (open(ym) && (grpFc(ym, BOTH, g.rows) || 0) > 0.5));
     if (!has) continue;
     if (g.category !== cat) { html += `<tr class="lv1"><td colspan="${ncol}">${g.category}</td></tr>`; cat = g.category; }
@@ -879,7 +898,7 @@ async function downloadPpt(btn){
   D = await fetch('data/guam/guam_golf.json?t=' + t).then(r => r.json());
   for (const x of D.rows) IDX[x.month + '|' + x.course + '|' + x.row] = x;
   for (const m of D.multipliers) CAT_ROW[m.category] = m.row;
-  for (const m of D.rowsMeta) { if (m.parent) { parentOf[m.row] = m.parent; (kids[m.parent] = kids[m.parent] || []).push(m.row); } }
+  for (const m of D.rowsMeta) { if (m.parent && !m.merged) { parentOf[m.row] = m.parent; (kids[m.parent] = kids[m.parent] || []).push(m.row); } }
   if (!parentOf[61]) { parentOf[61] = 13; (kids[13] = kids[13] || []).push(61); }
   for (const m of D.rowsMeta) { let d = 0, p = parentOf[m.row]; while (p) { d++; p = parentOf[p]; } depth[m.row] = d; }
   S.ym = D.months.find(m => m >= D.asOf.slice(0, 7)) || D.months[0];
