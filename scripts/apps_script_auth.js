@@ -514,11 +514,12 @@ function handleExportVisits_(params) {
 }
 
 // ============================================================================
-// 괌 골프 FCST 저장소 — docs/guam-golf.html 「FCST 저장」
-// 키 = 이용월|골프장|엑셀행 (예: 2026-12|망길라오|23), 값 = 매출 FCST(USD). 키마다 최신값 1줄(덮어쓰기).
+// 괌 골프 FCST 저장소 — docs/guam-golf.html 「FCST 저장」 (Apps Script 프로젝트에서는 GuamFcst.gs 파일)
+// 키 = 이용월|골프장|엑셀행 (예: 2026-12|망길라오|23), 값 = 매출 FCST(USD), note = 사유. 키마다 최신값 1줄(덮어쓰기).
+// value 가 null/'' 이면 그 키를 지운다(추천값으로 되돌림).
 // ============================================================================
 const GUAM_FCST_SHEET   = 'GUAM_FCST';
-const GUAM_FCST_HEADERS = ['key', 'value_usd', 'updated_at', 'updated_by'];
+const GUAM_FCST_HEADERS = ['key', 'value_usd', 'updated_at', 'updated_by', 'note'];
 const GUAM_FCST_MAX     = 500;
 const GUAM_FCST_ROLES   = ['admin', 'executive', 'sales'];
 
@@ -527,9 +528,12 @@ function getGuamFcstSheet_() {
   let sh = ss.getSheetByName(GUAM_FCST_SHEET);
   if (!sh) {
     sh = ss.insertSheet(GUAM_FCST_SHEET);
-    sh.getRange(1, 1, 1, GUAM_FCST_HEADERS.length).setValues([GUAM_FCST_HEADERS]);
-    sh.getRange(1, 1, 1, GUAM_FCST_HEADERS.length).setFontWeight('bold');
     sh.setFrozenRows(1);
+  }
+  const n = GUAM_FCST_HEADERS.length;
+  if (String(sh.getRange(1, n).getValue()) !== GUAM_FCST_HEADERS[n - 1]) {
+    sh.getRange(1, 1, 1, n).setValues([GUAM_FCST_HEADERS]);
+    sh.getRange(1, 1, 1, n).setFontWeight('bold');
   }
   return sh;
 }
@@ -546,18 +550,26 @@ function handleSaveGuamFcst_(body) {
   const last = sh.getLastRow();
   const keys = last >= 2 ? sh.getRange(2, 1, last - 1, 1).getValues().map(function (r) { return String(r[0]); }) : [];
   const now = new Date().toISOString();
+  const dels = [];
   let n = 0;
   entries.forEach(function (x) {
     const k = String((x && x.key) || '');
-    const v = Number(x && x.value);
-    if (!keyRe.test(k) || !isFinite(v) || v < 0 || v > 1e8) return;
-    const row = [k, Math.round(v * 100) / 100, now, user.email];
+    if (!keyRe.test(k)) return;
     const i = keys.indexOf(k);
+    if (x.value === null || x.value === '') {
+      if (i >= 0 && dels.indexOf(i) < 0) dels.push(i);
+      return;
+    }
+    const v = Number(x.value);
+    if (!isFinite(v) || v < 0 || v > 1e8) return;
+    const note = String((x && x.note) || '').slice(0, 300);
+    const row = [k, Math.round(v * 100) / 100, now, user.email, note];
     if (i >= 0) sh.getRange(i + 2, 1, 1, row.length).setValues([row]);
     else { sh.appendRow(row); keys.push(k); }
     n++;
   });
-  return ok_({ saved: n, updated_at: now, updated_by: user.email });
+  dels.sort(function (a, b) { return b - a; }).forEach(function (i) { sh.deleteRow(i + 2); });
+  return ok_({ saved: n, removed: dels.length, updated_at: now, updated_by: user.email });
 }
 
 function handleLoadGuamFcst_(params) {
@@ -568,7 +580,7 @@ function handleLoadGuamFcst_(params) {
   const data = {};
   if (last >= 2) {
     sh.getRange(2, 1, last - 1, GUAM_FCST_HEADERS.length).getValues().forEach(function (r) {
-      if (r[0]) data[String(r[0])] = { value: Number(r[1]), updated_at: r[2], updated_by: r[3] };
+      if (r[0]) data[String(r[0])] = { value: Number(r[1]), updated_at: r[2], updated_by: r[3], note: String(r[4] || '') };
     });
   }
   return ok_({ data: data });

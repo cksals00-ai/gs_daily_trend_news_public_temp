@@ -57,6 +57,11 @@ td.name{white-space:normal;min-width:180px}
 input.fc{width:110px;background:#11141a;color:var(--fg);border:1px solid #4a5568;border-radius:6px;padding:5px 7px;text-align:right;font:inherit;font-variant-numeric:tabular-nums}
 input.fc:focus{outline:none;border-color:var(--gold)}
 input.fc.saved{border-color:var(--blue)}
+td.note,th.note{text-align:left;white-space:normal;min-width:200px;font-size:12.5px}
+input.nt{width:100%;min-width:200px;background:#11141a;color:var(--fg);border:1px solid #4a5568;border-radius:6px;padding:5px 7px;font:inherit;font-size:12.5px}
+input.nt:focus{outline:none;border-color:var(--gold)}
+input.nt.saved{border-color:var(--blue)}
+input.nt::placeholder{color:#8b93a3}
 .sug{display:block;color:var(--muted);font-size:11px}
 .savebar{display:flex;align-items:center;justify-content:flex-end;gap:12px;margin-top:12px}
 .savebar span{color:var(--muted);font-size:13px}
@@ -88,8 +93,8 @@ td.gap{border-left:1px solid #4a5263}
     <section class="side-box">
       <h2>다운로드</h2>
       <div class="dl">
-        <a id="dl-xlsx" href="#" download>온북 엑셀 받기<small>DAILY ON BOOK STATUS 양식 · 매일 갱신</small></a>
-        <button id="dl-ppt" type="button" disabled>주간회의 PPT 받기<small id="ppt-note">준비 중</small></button>
+        <a id="dl-xlsx" href="#" download>온북 엑셀 받기<small id="dl-note">DAILY ON BOOK STATUS + FCST(사유)·예약비교 시트</small></a>
+        <button id="dl-ppt" type="button" disabled>주간회의 PPT 받기<small id="ppt-note">불러오는 중…</small></button>
       </div>
     </section>
     <section class="side-box">
@@ -154,7 +159,7 @@ td.gap{border-left:1px solid #4a5263}
       <p class="sub" id="sub-partner"></p>
       <div class="tw"><table>
         <thead>
-          <tr class="band"><th rowspan="2">구분 · 거래처</th><th rowspan="2">목표</th><th colspan="2">실적 (온북)</th><th colspan="3">FCST</th><th colspan="2">전년</th></tr>
+          <tr class="band"><th rowspan="2">구분 · 거래처</th><th rowspan="2">목표</th><th colspan="2">실적 (온북)</th><th colspan="3">FCST</th><th colspan="2">전년</th><th rowspan="2" class="note">사유 (FCST를 고친 이유)</th></tr>
           <tr><th>실적</th><th>목표비</th><th>FCST</th><th>목표비</th><th title="FCST − 지금 온북: 앞으로 더 받아야 할 예약">FCST까지 남은 금액</th><th>전년 마감</th><th>전년비 (FCST)</th></tr>
         </thead>
         <tbody id="t-partner"></tbody>
@@ -187,6 +192,7 @@ const ROW_KO = {
   'OTHERS AGENCY':'기타 여행사','MILITARY':'군인','GROUP':'단체','GUAM MATE':'괌메이트','TOTO BOOKING':'TOTO BOOKING','FIRST TOUR':'FIRST TOUR (하나투어)'
 };
 let D = null, saved = {}, savedMeta = {}, draft = {}, serverOK = null;
+let savedNote = {}, draftNote = {};   // FCST 사유 (서버 저장)
 const S = { course:'', ym:null, base:'11', cur:'USD', adr:false, hideZero:true, d1:false };
 const kids = {}, parentOf = {}, depth = {};
 
@@ -245,7 +251,7 @@ const key = (ym, course, row) => `${ym}|${course}|${row}`;
 function fcOne(ym, course, row){
   const k = key(ym, course, row);
   if (!kids[row] || !kids[row].length) {
-    if (k in draft) return draft[k];
+    if (k in draft) return draft[k] ?? (cell(ym, course, row).fcstRev ?? null);   // null = 저장값 지우고 추천으로
     if (k in saved) return saved[k];
     return cell(ym, course, row).fcstRev ?? null;
   }
@@ -257,6 +263,31 @@ function fc(ym, row){
   let s = 0, any = false;
   for (const c of courses()) { const v = fcOne(ym, c, row); if (v != null) { s += v; any = true; } }
   return any ? s : null;
+}
+
+// ── FCST 사유 ───────────────────────────────────────────────
+const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const usd = v => '$' + nf0.format(Math.round(v || 0));
+const noteOf = k => k in draftNote ? draftNote[k] : (savedNote[k] || '');
+// 추천값의 근거 문장 — 엑셀 '사유' 칸·화면 안내에 같이 씀
+function autoReason(ym, course, row){
+  if (D.monthStatus[ym] === '마감') return '마감 실적';
+  const c = cell(ym, course, row);
+  if (c.fcstRev == null || !c.fcstCategory) return '';
+  const base = D.multipliers.find(m => m.category === c.fcstCategory);
+  const mu = base && D.multipliers.find(m => m.month === ym && m.course === course && m.row === base.row);
+  if (!mu) return '';
+  return `추천: 온북 × ${mu.category} 배수 ${mu.revMult.toFixed(2)}` +
+    (mu.fallback ? ' (작년 이맘때 예약이 적어 아웃바운드 배수)' : ` (작년 ${mmdd(D.asOf)} ${usd(mu.lyOtbRev)} → 마감 ${usd(mu.lyFinalRev)})`);
+}
+function noteCell(ym, row, editable, leaf){
+  if (editable && leaf) {
+    const k = key(ym, S.course, row);
+    return `<td class="note"><input class="nt${k in savedNote && !(k in draftNote) && savedNote[k] ? ' saved' : ''}" type="text" maxlength="300" data-nk="${esc(k)}" value="${esc(noteOf(k))}" placeholder="${esc(autoReason(ym, S.course, row) || '사유')}" aria-label="FCST 사유"></td>`;
+  }
+  const notes = courses().map(c => [c, noteOf(key(ym, c, row))]).filter(([, n]) => n);
+  if (notes.length) return `<td class="note">${notes.map(([c, n]) => (S.course ? '' : `<b>${c}</b> `) + esc(n)).join('<br>')}</td>`;
+  return '<td class="note"><span class="na">—</span></td>';
 }
 
 // ── 렌더 ────────────────────────────────────────────────────
@@ -337,7 +368,7 @@ function renderPartner(){
       fcCell = money(f);
     }
     const lyNote = (l == null && a) ? '<span class="na">신규</span>' : money(l);
-    return `<tr class="${rowClass(m)}">${nameCell(m)}<td>${money(b)}</td><td>${money(a)}</td><td>${ach(a,b)}</td><td>${fcCell}</td><td data-ach="${m.row}">${ach(f,b)}</td><td data-gap="${m.row}">${closed ? '<span class="na">—</span>' : gapCell(f, a)}</td><td>${lyNote}</td><td data-yoy="${m.row}">${yoy(f,l)}</td></tr>`;
+    return `<tr class="${rowClass(m)}">${nameCell(m)}<td>${money(b)}</td><td>${money(a)}</td><td>${ach(a,b)}</td><td>${fcCell}</td><td data-ach="${m.row}">${ach(f,b)}</td><td data-gap="${m.row}">${closed ? '<span class="na">—</span>' : gapCell(f, a)}</td><td>${lyNote}</td><td data-yoy="${m.row}">${yoy(f,l)}</td>${noteCell(ym, m.row, editable, leaf)}</tr>`;
   }).join('');
   updateSaveState();
 }
@@ -398,6 +429,7 @@ function renderRefs(){
 }
 
 function renderSide(){
+  if (D) $('ppt-note').textContent = `${ymLabel(S.ym)}${S.ym === D.asOf.slice(0, 7) ? ' 누계' : ''}·${ymLabel(S.ym)}·${Number(nextYm(S.ym).slice(5))}월 · 백만원(1,480원) · 저장 FCST 반영`;
   const years = [...new Set(D.months.map(m => m.slice(0, 4)))];
   const y = S.ym.slice(0, 4);
   $('sel-year').innerHTML = years.map(v => `<button type="button" data-v="${v}" aria-pressed="${v === y}">${v}년</button>`).join('');
@@ -413,8 +445,14 @@ function renderSide(){
 function render(){ renderSide(); render3m(); renderPartner(); renderCompare(); renderRefs(); }
 
 // ── FCST 저장 (서버) ────────────────────────────────────────
+function changedKeys(){
+  const ks = new Set();
+  for (const k of Object.keys(draft)) if (draft[k] !== saved[k]) ks.add(k);
+  for (const k of Object.keys(draftNote)) if (draftNote[k] !== (savedNote[k] || '')) ks.add(k);
+  return [...ks];
+}
 function updateSaveState(){
-  const n = Object.keys(draft).filter(k => draft[k] !== saved[k]).length;
+  const n = changedKeys().length;
   $('save').disabled = !n || serverOK === false;
   if (serverOK === false) $('save-msg').textContent = '서버 저장 기능이 아직 설치되지 않아 저장할 수 없어요(관리자 설치 후 바로 사용).';
   else if (n) $('save-msg').textContent = `저장하지 않은 FCST ${n}건`;
@@ -432,7 +470,8 @@ async function loadSaved(){
   try {
     const j = await api('load_guam_fcst');
     saved = {}; savedMeta = {};
-    for (const [k, x] of Object.entries(j.data || {})) { saved[k] = Number(x.value); savedMeta[k] = x; }
+    savedNote = {};
+    for (const [k, x] of Object.entries(j.data || {})) { saved[k] = Number(x.value); savedMeta[k] = x; savedNote[k] = x.note || ''; }
     serverOK = true;
     $('save-msg').textContent = Object.keys(saved).length ? `서버에 저장된 FCST ${Object.keys(saved).length}건 반영` : '';
   } catch (e) {
@@ -442,8 +481,11 @@ async function loadSaved(){
   render();
 }
 $('t-partner').addEventListener('input', e => {
-  const x = e.target; if (!x.dataset.k) return;
-  if (x.value === '') delete draft[x.dataset.k]; else draft[x.dataset.k] = Math.max(0, Number(x.value));
+  const x = e.target;
+  if (x.dataset.nk) { draftNote[x.dataset.nk] = x.value; updateSaveState(); return; }
+  if (!x.dataset.k) return;
+  if (x.value === '') { if (x.dataset.k in saved) draft[x.dataset.k] = null; else delete draft[x.dataset.k]; }   // 비우면 추천으로 되돌림
+  else draft[x.dataset.k] = Math.max(0, Number(x.value));
   const ym = S.ym; const row = Number(x.dataset.k.split('|')[2]);
   render3m();
   // 같은 줄·상위 줄 목표비/전년비 갱신
@@ -459,13 +501,20 @@ $('t-partner').addEventListener('input', e => {
   updateSaveState();
 });
 $('save').addEventListener('click', async () => {
-  const entries = Object.entries(draft).map(([k, value]) => ({key: k, value}));
+  const entries = changedKeys().map(k => {
+    const [ym, course, row] = k.split('|');
+    if (k in draft && draft[k] === null) return {key: k, value: null};
+    const value = k in draft ? draft[k] : (k in saved ? saved[k] : cell(ym, course, Number(row)).fcstRev);
+    return value == null ? null : {key: k, value: Math.round(value * 100) / 100, note: noteOf(k)};
+  }).filter(Boolean);
   if (!entries.length) return;
   $('save').disabled = true; $('save-msg').textContent = '저장 중…';
   try {
     await api('save_guam_fcst', {entries});
-    for (const {key: k, value} of entries) saved[k] = value;
-    draft = {};
+    for (const {key: k, value, note} of entries) {
+      if (value === null) { delete saved[k]; delete savedNote[k]; } else { saved[k] = value; savedNote[k] = note || ''; }
+    }
+    draft = {}; draftNote = {};
     $('save-msg').textContent = `서버에 FCST ${entries.length}건 저장했어요 · 엑셀·PPT 받기에 바로 반영돼요`;
     render();
   } catch (e) {
@@ -476,7 +525,7 @@ $('save').addEventListener('click', async () => {
 
 // ── 선택 ────────────────────────────────────────────────────
 function seg(id, fn){ $(id).addEventListener('click', e => { const b = e.target.closest('button[data-v]'); if (b && !b.disabled) fn(b.dataset.v); }); }
-seg('sel-course', v => { if (Object.keys(draft).length && !confirm('저장하지 않은 FCST가 있어요. 골프장을 바꾸면 입력값은 유지되지만 화면에서 사라져요. 계속할까요?')) return; S.course = v; render(); });
+seg('sel-course', v => { if (changedKeys().length && !confirm('저장하지 않은 FCST가 있어요. 골프장을 바꾸면 입력값은 유지되지만 화면에서 사라져요. 계속할까요?')) return; S.course = v; render(); });
 seg('sel-year', v => { const m = D.months.filter(x => x.startsWith(v)); if (m.length) { S.ym = m.includes(v + S.ym.slice(4)) ? v + S.ym.slice(4) : m[0]; render(); } });
 seg('sel-month', v => { S.ym = v; render(); });
 seg('sel-base', v => { S.base = v; render3m(); renderSide(); });
@@ -484,6 +533,167 @@ seg('sel-cur', v => { S.cur = v; render(); });
 $('opt-adr').addEventListener('change', e => { S.adr = e.target.checked; renderCompare(); });
 $('opt-d1').addEventListener('change', e => { S.d1 = e.target.checked; renderCompare(); });
 $('opt-zero').addEventListener('change', e => { S.hideZero = e.target.checked; renderPartner(); renderCompare(); });
+
+// ── 엑셀·PPT 받기 (저장한 FCST·사유 반영) ───────────────────
+function loadZip(){
+  if (window.JSZip) return Promise.resolve(window.JSZip);
+  return new Promise((ok, no) => {
+    const sc = document.createElement('script');
+    sc.src = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
+    sc.onload = () => ok(window.JSZip); sc.onerror = () => no(new Error('파일 만드는 도구를 불러오지 못했어요'));
+    document.head.appendChild(sc);
+  });
+}
+function saveBlob(blob, name){
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+}
+const xe = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+// 시트 XML 의 한 칸을 숫자(num) 또는 글자(str)로 바꾼다 — 칸 서식(s)은 그대로
+function setCellXml(xml, ref, kind, val){
+  const re = new RegExp('<c r="' + ref + '"(?=[\\s/>])([^>]*?)(?:/>|>[\\s\\S]*?</c>)');
+  const m = xml.match(re);
+  if (!m) return xml;
+  const attrs = m[1].replace(/\s+t="[^"]*"/, '').replace(/\/$/, '');
+  let out;
+  if (kind === 'num') out = val == null ? `<c r="${ref}"${attrs}/>` : `<c r="${ref}"${attrs}><v>${val}</v></c>`;
+  else out = val ? `<c r="${ref}"${attrs} t="inlineStr"><is><t xml:space="preserve">${xe(val)}</t></is></c>` : `<c r="${ref}"${attrs}/>`;
+  return xml.replace(re, () => out);
+}
+async function sheetPath(zip, name){
+  const wb = await zip.file('xl/workbook.xml').async('string');
+  const tag = (wb.match(new RegExp('<sheet\\b[^>]*name="' + name + '"[^>]*>')) || [])[0];
+  const rid = tag && (tag.match(/r:id="([^"]+)"/) || [])[1];
+  const rels = await zip.file('xl/_rels/workbook.xml.rels').async('string');
+  const rel = rid && (rels.match(new RegExp('<Relationship\\b[^>]*Id="' + rid + '"[^>]*>')) || [])[0];
+  const target = rel && (rel.match(/Target="([^"]+)"/) || [])[1];
+  if (!target) throw new Error(name + ' 시트를 찾지 못했어요');
+  return 'xl/' + target.replace(/^\/?xl\//, '');
+}
+// FCST 시트에 넣을 값: 저장(또는 저장 전 수정)한 거래처만 — 나머지는 이미 추천값·추천 사유가 들어 있음
+function excelPatches(){
+  const em = D.excelMap, out = [];
+  if (!em) return out;
+  for (const [ymRow, sheetRow] of Object.entries(em.rows)) {
+    const [ym, row] = [ymRow.slice(0, 7), Number(ymRow.slice(8))];
+    for (const [course, col] of Object.entries(em.cols)) {
+      const k = key(ym, course, row);
+      const touched = k in saved || k in draft || k in draftNote;
+      if (!touched) continue;
+      const v = fcOne(ym, course, row);
+      const edited = (k in draft && draft[k] !== null) || (k in draftNote && draftNote[k] !== (savedNote[k] || ''));
+      const reverted = k in draft && draft[k] === null;
+      const src = reverted ? '추천' : edited ? '수정(저장 전)' : '저장';
+      const note = reverted ? autoReason(ym, course, row) : (noteOf(k) || (src === '추천' ? autoReason(ym, course, row) : '직접 입력 (사유 없음)'));
+      out.push({ref: col.fcst + sheetRow, kind: 'num', val: v == null ? null : Math.round(v * 100) / 100});
+      out.push({ref: col.src + sheetRow, kind: 'str', val: src});
+      if (col.note) out.push({ref: col.note + sheetRow, kind: 'str', val: note});
+    }
+  }
+  return out;
+}
+async function downloadExcel(btn){
+  const label = btn.innerHTML; btn.disabled = true; btn.innerHTML = '엑셀 만드는 중…';
+  try {
+    const JSZip = await loadZip();
+    const buf = await fetch(`data/guam/${encodeURIComponent(D.excel)}?t=${Date.now()}`).then(r => { if (!r.ok) throw new Error('엑셀 파일을 받지 못했어요'); return r.arrayBuffer(); });
+    const zip = await JSZip.loadAsync(buf);
+    const patches = excelPatches();
+    if (patches.length) {
+      const path = await sheetPath(zip, D.excelMap.sheet);
+      let xml = await zip.file(path).async('string');
+      for (const p of patches) xml = setCellXml(xml, p.ref, p.kind, p.val);
+      zip.file(path, xml);
+    }
+    const blob = await zip.generateAsync({type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', compression: 'DEFLATE'});
+    saveBlob(blob, `괌_DAILY_ON_BOOK_STATUS_${D.asOf}${patches.length ? '_FCST반영' : ''}.xlsx`);
+    $('dl-note').textContent = patches.length ? `FCST 시트에 저장한 FCST·사유 ${patches.length / 3}칸 반영` : 'DAILY ON BOOK STATUS + FCST·예약비교 시트';
+  } catch (e) {
+    alert('엑셀을 만들지 못했어요: ' + e.message + '\n원본 엑셀을 그대로 받습니다.');
+    location.href = `data/guam/${encodeURIComponent(D.excel)}?v=${D.asOf.replace(/-/g, '')}`;
+  } finally { btn.disabled = false; btn.innerHTML = label; }
+}
+
+// PPT: 주간회의 양식(표 2개)에 숫자를 채운다 — 단위 백만원(1,480원), 숫자 7pt(넘치면 칸마다 더 작게)
+const PPT_ADV = {'0':572,'1':572,'2':572,'3':572,'4':572,'5':572,'6':572,'7':572,'8':582,'9':572,',':256,'.':256,'-':392,'+':500,'%':828};
+function pptSz(t){
+  for (const sz of [7, 6.5, 6, 5.5]) { let w = 0; for (const ch of t) w += PPT_ADV[ch] || 600; if (w * sz / 1000 <= 26) return Math.round(sz * 100); }
+  return 500;
+}
+const mil = v => v == null ? null : v * RATE / 1e6;
+function p1(v){ if (v == null || !isFinite(v)) return ''; const r = Math.round(v * 10) / 10; return (r === 0 ? 0 : r).toLocaleString('en-US', {minimumFractionDigits: 1, maximumFractionDigits: 1}); }
+function pp(v, sign){ if (v == null || !isFinite(v)) return ''; const p = v * 100, a = Math.abs(p); const s = a >= 100 ? String(Math.round(p)) : (Math.round(p * 10) / 10).toFixed(1); return (sign && p > 0 ? '+' : '') + s + '%'; }
+function pptBlock(ym, cs, row){
+  const sum = f => { let s = 0, any = false; for (const c of cs) { const v = cell(ym, c, row)[f]; if (v != null) { s += v; any = true; } } return any ? s : null; };
+  let F = 0, anyF = false; for (const c of cs) { const v = fcOne(ym, c, row); if (v != null) { F += v; anyF = true; } }
+  return {bud: sum('budgetRev'), fc: anyF ? F : null, otb: sum('actRev'), d7: sum('d7Rev'), ly: sum('lyRev'), mtd: sum('mtdRev'), lyMtd: sum('lyMtdRev')};
+}
+const sub = (a, b) => a == null || b == null ? null : a - b;
+function pptMonth(b){   // 목표 | FCST | OTB | 증감(1주) | 달성률(FCST/목표) | 전년 | 증감(FCST−전년) | 증감률
+  return [p1(mil(b.bud)), p1(mil(b.fc)), p1(mil(b.otb)), p1(mil(sub(b.otb, b.d7))), b.bud ? pp(b.fc / b.bud) : '', p1(mil(b.ly)), p1(mil(sub(b.fc, b.ly))), b.ly ? pp(b.fc / b.ly - 1, true) : ''];
+}
+function pptMtd(b){    // 누계: OTB(이용 실적) | 전년 | 증감 | 증감률
+  return ['', '', p1(mil(b.mtd)), '', '', p1(mil(b.lyMtd)), p1(mil(sub(b.mtd, b.lyMtd))), b.lyMtd ? pp(b.mtd / b.lyMtd - 1, true) : ''];
+}
+function nextYm(ym){ const [y, m] = ym.split('-').map(Number); return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`; }
+// 표에 넣을 내용: {t: 표 순서(0=아래 큰 표, 1=위 요약 표), r, c, text, sz}
+function pptEdits(m1){
+  const m2 = nextYm(m1), cur = m1 === D.asOf.slice(0, 7), has2 = D.months.includes(m2);
+  const B = ['망길라오', '탈로포포'], one = c => [c];
+  const blocks = (cs, row) => [cur ? pptMtd(pptBlock(m1, cs, row)) : Array(8).fill(''), pptMonth(pptBlock(m1, cs, row)), has2 ? pptMonth(pptBlock(m2, cs, row)) : Array(8).fill('')];
+  const out = [];
+  const put = (t, r, c0s, cs, row) => blocks(cs, row).forEach((vals, bi) => vals.forEach((v, i) => out.push({t, r, c: c0s[bi] + i, text: v, sz: v ? pptSz(v) : 700})));
+  const M1 = Number(m1.slice(5)), M2 = Number(m2.slice(5));
+  // 위 요약 표(7행×25열): 괌 / 망길라오 / 탈로포포
+  [[3, B], [4, one('망길라오')], [5, one('탈로포포')]].forEach(([r, cs]) => put(1, r, [1, 9, 17], cs, 11));
+  [[1, `${M1}월 누계`], [9, `${M1}월`], [17, `${M2}월`]].forEach(([c, t]) => out.push({t: 1, r: 0, c, text: t, header: true}));
+  // 아래 큰 표(22행×29열): 괌·망길라오·탈로포포 × 합계·회원·홈페이지·여행사·일본
+  const cats = [11, 16, 21, 22, 39];
+  [[3, B], [8, one('망길라오')], [13, one('탈로포포')]].forEach(([r0, cs]) => cats.forEach((row, i) => put(0, r0 + i, [5, 13, 21], cs, row)));
+  [[5, `${M1}월 누계`], [13, `${M1}월`], [21, `${M2}월`]].forEach(([c, t]) => out.push({t: 0, r: 0, c, text: t, header: true}));
+  return out;
+}
+function setTc(tc, text, sz){
+  return tc.replace(/<a:p>([\s\S]*?)<\/a:p>/, (all, inner) => {
+    const pPr = (inner.match(/<a:pPr\b[^>]*\/>|<a:pPr\b[^>]*>[\s\S]*?<\/a:pPr>/) || [''])[0];
+    const end = (inner.match(/<a:endParaRPr\b[^>]*\/>|<a:endParaRPr\b[^>]*>[\s\S]*?<\/a:endParaRPr>/) || [''])[0];
+    let rPr = (inner.match(/<a:rPr\b[^>]*\/>|<a:rPr\b[^>]*>[\s\S]*?<\/a:rPr>/) || [''])[0];
+    if (!rPr) rPr = end ? end.replace(/^<a:endParaRPr/, '<a:rPr').replace(/<\/a:endParaRPr>$/, '</a:rPr>') : '<a:rPr lang="ko-KR"/>';
+    const fix = x => !sz || !x ? x : /\ssz="\d+"/.test(x) ? x.replace(/\ssz="\d+"/, ` sz="${sz}"`) : x.replace(/^<a:(rPr|endParaRPr)/, `<a:$1 sz="${sz}"`);
+    rPr = fix(rPr.replace(/\s(dirty|err)="\d"/g, ''));
+    return `<a:p>${pPr}${text === '' ? '' : `<a:r>${rPr}<a:t>${xe(text)}</a:t></a:r>`}${fix(end)}</a:p>`;
+  });
+}
+function fillPptXml(xml, edits){
+  const by = [new Map(), new Map()];
+  for (const e of edits) by[e.t].set(e.r + '|' + e.c, e);
+  let ti = -1;
+  return xml.replace(/<a:tbl>[\s\S]*?<\/a:tbl>/g, tbl => {
+    ti++;
+    if (ti > 1) return tbl;
+    let ri = -1;
+    tbl = tbl.replace(/<a:tr\b[^>]*>[\s\S]*?<\/a:tr>/g, tr => {
+      ri++; let ci = -1;
+      return tr.replace(/<a:tc\b[^>]*>[\s\S]*?<\/a:tc>/g, tc => { ci++; const e = by[ti].get(ri + '|' + ci); return e ? setTc(tc, e.text, e.header ? null : e.sz) : tc; });
+    });
+    return tbl.replace(/틸로포포/g, '탈로포포');
+  });
+}
+async function downloadPpt(btn){
+  const label = btn.innerHTML; btn.disabled = true; btn.innerHTML = 'PPT 만드는 중…';
+  try {
+    const JSZip = await loadZip();
+    const buf = await fetch(`data/guam/guam_weekly_template.pptx?v=${D.asOf.replace(/-/g, '')}`).then(r => { if (!r.ok) throw new Error('PPT 양식을 받지 못했어요'); return r.arrayBuffer(); });
+    const zip = await JSZip.loadAsync(buf);
+    const path = 'ppt/slides/slide1.xml';
+    const xml = await zip.file(path).async('string');
+    zip.file(path, fillPptXml(xml, pptEdits(S.ym)));
+    const blob = await zip.generateAsync({type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', compression: 'DEFLATE'});
+    saveBlob(blob, `괌_주간회의_${ymLabel(S.ym).replace(/\s/g, '')}_${D.asOf}.pptx`);
+  } catch (e) {
+    alert('PPT를 만들지 못했어요: ' + e.message);
+  } finally { btn.disabled = false; btn.innerHTML = label; }
+}
 
 // ── 시작 ────────────────────────────────────────────────────
 (async function init(){
@@ -497,6 +707,9 @@ $('opt-zero').addEventListener('change', e => { S.hideZero = e.target.checked; r
   $('stamp').textContent = `예약 추출 ${D.extractedAt} · 매일 갱신`;
   $('dl-xlsx').href = `data/guam/${encodeURIComponent(D.excel)}?v=${D.asOf.replace(/-/g, '')}`;
   $('dl-xlsx').setAttribute('download', `괌_DAILY_ON_BOOK_STATUS_${D.asOf}.xlsx`);
+  $('dl-xlsx').addEventListener('click', e => { e.preventDefault(); downloadExcel(e.currentTarget); });
+  $('dl-ppt').disabled = false;
+  $('dl-ppt').addEventListener('click', e => downloadPpt(e.currentTarget));
   render();
   loadSaved();
 })().catch(e => { $('stamp').textContent = '자료를 불러오지 못했어요: ' + e.message; });
