@@ -79,6 +79,16 @@ details.ref[open] summary{color:var(--fg);margin-bottom:10px}
 .howto .ex b{color:var(--gold)}
 th.dt{color:var(--fg)}
 td.gap{border-left:1px solid #4a5263}
+.rates{margin-top:14px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+.rates h3{margin:0 0 8px;font-size:14px;color:var(--gold)}
+.rates h3 .muted{font-size:12px;font-weight:400}
+.rates input.rt{width:64px;background:#11141a;color:var(--fg);border:1px solid #4a5568;border-radius:6px;padding:4px 6px;text-align:right;font:inherit}
+.rates input.rt.saved{border-color:var(--blue)}
+.rates input.rt.chg{border-color:var(--gold)}
+.rates button.ap{background:none;border:1px solid #4a5568;color:var(--fg);border-radius:6px;padding:2px 7px;margin-left:4px;cursor:pointer;font-size:12px}
+.rates .savebar button:not(.primary){background:#2b3240;color:var(--fg);border:1px solid #4a5568;border-radius:8px;padding:8px 12px;font:inherit;font-size:13px;cursor:pointer}
+.rates .savebar{justify-content:flex-start}
+.rates .savebar #rate-msg{margin-left:auto}
 table.pm td.name{min-width:200px}
 table.pm tr.pmtot td{background:#3a3216;color:#ffe08a;font-weight:700}
 table.pm tr.pmnote td{color:var(--fg);font-size:12px;white-space:normal;text-align:left;border-bottom:2px solid #4a5263}
@@ -157,6 +167,12 @@ table.pm td.fcv{color:var(--gold);font-weight:600}
         <tbody id="t-3m"></tbody>
       </table></div>
       <div class="howto" id="howto-fcst"></div>
+      <div class="rates">
+        <h3>남은 성장 반영률 · 구분별 조정 <span class="muted" id="rates-sub"></span></h3>
+        <div class="tw"><table><thead id="th-rates"></thead><tbody id="t-rates"></tbody></table></div>
+        <div class="savebar"><button type="button" id="rate-rec-all">추천값 모두 적용</button><button type="button" id="rate-reset">모두 100%로</button><span id="rate-msg"></span><button class="primary" id="rate-save" type="button" disabled>반영률 저장</button></div>
+        <p class="note" id="rates-rule"></p>
+      </div>
     </section>
 
     <section class="card" id="sec-partner">
@@ -208,6 +224,7 @@ const ROW_KO = {
 };
 let D = null, saved = {}, savedMeta = {}, draft = {}, serverOK = null;
 let savedNote = {}, draftNote = {};   // FCST 사유 (서버 저장)
+let rateSaved = {}, rateDraft = {};   // 남은 성장 반영률 (구분×월, 두 골프장 공통) — 서버 키 YYYY-MM|골프장|9xx
 const S = { course:'', ym:null, base:'11', cur:'USD', adr:false, hideZero:true, d1:false };
 const kids = {}, parentOf = {}, depth = {};
 
@@ -262,17 +279,31 @@ function sumField(ym, row, f){
   return any ? s : null;
 }
 const key = (ym, course, row) => `${ym}|${course}|${row}`;
+// ── 남은 성장 반영률: FCST 추천 = 온북 × (1 + 작년 남은 성장 × 반영률) ──
+const RATE_BASE = 900;                                   // 서버 저장용 행 번호 = 900 + 구분 행(16·21·22·40·47·58·61)
+const rateKey = (ym, cr) => `${ym}|${cr}`;
+let CAT_ROW = {};                                        // 구분 이름 → 행
+function rateRec(ym, cr){ const x = (D.rates || []).find(v => v.month === ym && v.row === cr); return x ? x.recRate : 1; }
+function rateOf(ym, cr){ const k = rateKey(ym, cr); if (k in rateDraft) return rateDraft[k] ?? 1; return k in rateSaved ? rateSaved[k] : 1; }
+function multOf(ym, course, cr){ return D.multipliers.find(m => m.month === ym && m.course === course && m.row === cr); }
+function sugRev(ym, course, row){
+  const c = cell(ym, course, row);
+  if (D.monthStatus[ym] === '마감' || c.actRev == null || !c.fcstCategory) return c.fcstRev ?? null;
+  const cr = CAT_ROW[c.fcstCategory], mu = cr && multOf(ym, course, cr);
+  if (!mu) return c.fcstRev ?? null;
+  return c.actRev * (1 + (mu.revMult - 1) * rateOf(ym, cr));
+}
 // FCST(매출): 잎 행 = 저장값 ?? 추천, 상위 행 = 하위 합 (엑셀 소계와 같은 구성)
 function fcOne(ym, course, row){
   const k = key(ym, course, row);
   if (!kids[row] || !kids[row].length) {
-    if (k in draft) return draft[k] ?? (cell(ym, course, row).fcstRev ?? null);   // null = 저장값 지우고 추천으로
+    if (k in draft) return draft[k] ?? sugRev(ym, course, row);   // null = 저장값 지우고 추천으로
     if (k in saved) return saved[k];
-    return cell(ym, course, row).fcstRev ?? null;
+    return sugRev(ym, course, row);
   }
   let s = 0, any = false;
   for (const c of kids[row]) { const v = fcOne(ym, course, c); if (v != null) { s += v; any = true; } }
-  return any ? s : (cell(ym, course, row).fcstRev ?? null);
+  return any ? s : sugRev(ym, course, row);
 }
 function fc(ym, row){
   let s = 0, any = false;
@@ -292,8 +323,8 @@ function autoReason(ym, course, row){
   const base = D.multipliers.find(m => m.category === c.fcstCategory);
   const mu = base && D.multipliers.find(m => m.month === ym && m.course === course && m.row === base.row);
   if (!mu) return '';
-  return `추천: 온북 × ${mu.category} 배수 ${mu.revMult.toFixed(2)}` +
-    (mu.fallback ? ' (작년 이맘때 예약이 적어 아웃바운드 배수)' : ` (작년 ${mmdd(D.asOf)} ${usd(mu.lyOtbRev)} → 마감 ${usd(mu.lyFinalRev)})`);
+  return `추천 = 온북 × (1 + 작년 남은 성장 ${nf0.format((mu.revMult - 1) * 100)}% × 반영률 ${nf0.format(rateOf(ym, base.row) * 100)}%)` +
+    (mu.fallback ? ' · 작년 이맘때 예약이 적어 아웃바운드 배수' : ` · 작년 ${mmdd(D.asOf)} ${usd(mu.lyOtbRev)} → 마감 ${usd(mu.lyFinalRev)}`);
 }
 function noteCell(ym, row, editable, leaf){
   if (editable && leaf) {
@@ -335,15 +366,15 @@ function renderHowto(){
   let ex = null;
   for (const x of D.multipliers.filter(m => m.month === start && m.course === course)) {
     const c = cell(start, course, x.row);
-    if (c.actRev != null && c.fcstRev != null && (!ex || c.actRev > ex.c.actRev)) ex = {x, c};
+    if (c.actRev != null && c.fcstRev != null && (!ex || c.actRev > ex.c.actRev)) ex = {x, c, s: sugRev(start, course, x.row), r: rateOf(start, x.row)};
   }
   const lyDay = mmdd(D.asOf);
   const mu = v => money(v) + (S.cur === 'KRW' ? '백만원' : '');
   $('howto-fcst').innerHTML = `<h3>FCST 추천은 이렇게 계산해요</h3><ol>
     <li>작년 이맘때(${lyDay})에 잡혀 있던 예약이 작년 최종 마감 때 몇 배가 됐는지 봅니다 → <b>배수</b></li>
-    <li>올해 지금 잡혀 있는 예약(온북) × 배수 = <b>추천 FCST</b></li>
+    <li>올해 지금 잡혀 있는 예약(온북) × (1 + 작년 남은 성장 × <b>반영률</b>) = <b>추천 FCST</b> · 반영률 기본 100% = 작년 흐름 그대로 (아래 표에서 구분별로 조정)</li>
     <li>배수는 골프장별·구분별(한국 회원·개인·여행사, 일본 개인·여행사, 기타, 현지)로 따로 구해요. 작년 이맘때 예약이 20명이 안 되는 구분은 아웃바운드 전체 배수를 써요.</li></ol>` +
-    (ex ? `<div class="ex">예) ${ymLabel(start)} ${course} ${ex.x.category}: 지금 온북 ${mu(ex.c.actRev)} × 배수 ${ex.x.revMult.toFixed(2)} = 추천 <b>${mu(ex.c.fcstRev)}</b> · 작년엔 ${lyDay} ${mu(ex.x.lyOtbRev)} → 마감 ${mu(ex.x.lyFinalRev)}</div>` : '') +
+    (ex ? `<div class="ex">예) ${ymLabel(start)} ${course} ${ex.x.category}: 지금 온북 ${mu(ex.c.actRev)} × (1 + 작년 남은 성장 ${nf0.format((ex.x.revMult - 1) * 100)}% × 반영률 ${nf0.format(ex.r * 100)}%) = 추천 <b>${mu(ex.s)}</b> · 작년엔 ${lyDay} ${mu(ex.x.lyOtbRev)} → 마감 ${mu(ex.x.lyFinalRev)}</div>` : '') +
     '<p style="margin:8px 0 0">추천은 출발점이에요. 골프장을 고르면 아래 거래처별 표에서 직접 고쳐 저장할 수 있고, 저장한 값이 화면·엑셀·PPT에 함께 들어가요. 구분별 배수 전체는 맨 아래 「전망 기준」에 있어요.</p>';
 }
 
@@ -376,7 +407,7 @@ function renderPartner(){
     const leaf = !(kids[m.row] && kids[m.row].length);
     let fcCell;
     if (editable && leaf) {
-      const k = key(ym, S.course, m.row), sug = cell(ym, S.course, m.row).fcstRev;
+      const k = key(ym, S.course, m.row), sug = sugRev(ym, S.course, m.row);
       const v = k in draft ? draft[k] : (k in saved ? saved[k] : '');
       fcCell = `<input class="fc${k in saved && !(k in draft) ? ' saved' : ''}" type="number" min="0" step="1" inputmode="numeric" data-k="${k}" value="${v === '' ? '' : Math.round(v)}" placeholder="${sug == null ? '' : Math.round(sug)}" aria-label="${ROW_KO[m.label] || m.label} FCST"><span class="sug">추천 ${sug == null ? '—' : '$' + nf0.format(Math.round(sug))}</span>`;
     } else {
@@ -457,6 +488,35 @@ function renderSide(){
     for (const b of $(id).querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.v === v));
 }
 
+// 남은 성장 반영률 표 — 3개월 전망 달 × 구분
+function rateMonths(){ const st = D.months.find(m => m >= D.asOf.slice(0, 7)) || D.months[0]; const i = D.months.indexOf(st); return D.months.slice(i, i + 3).filter(ym => (D.rates || []).some(x => x.month === ym)); }
+function renderRates(){
+  const ms = rateMonths(), cats = [...new Set((D.rates || []).map(x => x.row))];
+  const edit = serverOK !== false;
+  $('rates-sub').textContent = `· ${S.course || '망길라오+탈로포포'} 기준 남은 성장 · 반영률은 두 골프장 공통`;
+  $('th-rates').innerHTML = '<tr class="band"><th rowspan="2">구분</th>' + ms.map(ym => `<th colspan="4">${ymLabel(ym)}</th>`).join('') + '</tr><tr>' +
+    ms.map(() => '<th>작년 남은 성장</th><th>최근 4주 증가 (올해·작년)</th><th>추천</th><th>반영률</th>').join('') + '</tr>';
+  $('t-rates').innerHTML = cats.map(cr => {
+    const name = (D.rates.find(x => x.row === cr) || {}).category;
+    return `<tr><th>${name}</th>` + ms.map(ym => {
+      const x = D.rates.find(v => v.month === ym && v.row === cr) || {};
+      let lo = 0, lf = 0;
+      for (const c of courses()) { const m = multOf(ym, c, cr); if (m) { lo += m.lyOtbRev || 0; lf += m.lyFinalRev || 0; } }
+      const g = lo > 0 ? (lf / lo - 1) * 100 : null;
+      const pctTxt = v => v == null ? '—' : (v >= 0 ? '+' : '') + nf0.format(v * 100) + '%';
+      const k = rateKey(ym, cr), cur = Math.round(rateOf(ym, cr) * 100);
+      const cls = k in rateDraft ? ' chg' : k in rateSaved ? ' saved' : '';
+      return `<td>${g == null ? '—' : Math.round(g) === 0 ? '0%' : (g > 0 ? '+' : '') + nf0.format(g) + '%'}</td><td title="${esc(x.note || '')}">${x.note ? '<span class="muted">근거 적음</span>' : `${pctTxt(x.tyGrow14)} · ${pctTxt(x.lyGrow14)}`}</td>` +
+        `<td>${nf0.format((x.recRate ?? 1) * 100)}%${edit ? `<button type="button" class="ap" data-ap="${k}">적용</button>` : ''}</td>` +
+        `<td>${edit ? `<input class="rt${cls}" type="number" min="0" max="300" step="5" data-rk="${k}" value="${cur}" aria-label="${name} ${ymLabel(ym)} 반영률">%` : cur + '%'}</td>`;
+    }).join('') + '</tr>';
+  }).join('');
+  $('rates-rule').textContent = `FCST 추천 = 온북 × (1 + 작년 남은 성장 × 반영률). 작년 남은 성장 = 작년 이맘때(${mmdd(D.asOf)}) → 마감까지 늘어난 비율. ` +
+    '반영률 100% = 작년 흐름 그대로, 50% = 남은 성장의 절반만. ' + (D.rateRule || '') + ' · 추천은 자동으로 넣지 않아요(4주 비교도 흔들림이 커서) — 「적용」을 눌러야 들어가요.';
+  updateSaveState();
+}
+function afterRateChange(){ render3m(); renderPartner(); renderPM(); updateSaveState(); }
+
 // 거래처별 월별 — 거래처 묶음 × (망길라오·탈로포포·합계) × 달 (실무 표 형식)
 const BOTH = ['망길라오', '탈로포포'];
 function grpVal(ym, cs, rows, f){ let s = 0, any = false; for (const c of cs) for (const r of rows) { const v = cell(ym, c, r)[f]; if (v != null) { s += v; any = true; } } return any ? s : null; }
@@ -467,8 +527,8 @@ function pmNotes(g, ym){
   return parts.join(' / ');
 }
 function pmAuto(g, ym){
-  const parts = BOTH.map(c => { const m = D.multipliers.find(x => x.month === ym && x.course === c && x.category === g.category); return m && (grpVal(ym, [c], g.rows, 'actRev') || 0) > 0 ? `${c} ×${m.revMult.toFixed(2)}` : null; }).filter(Boolean);
-  return parts.length ? `추천 = 온북 × ${g.category} 배수 (${parts.join(', ')})` : '';
+  const parts = BOTH.map(c => { const m = D.multipliers.find(x => x.month === ym && x.course === c && x.category === g.category); return m && (grpVal(ym, [c], g.rows, 'actRev') || 0) > 0 ? `${c} +${nf0.format((m.revMult - 1) * 100)}%` : null; }).filter(Boolean);
+  return parts.length ? `추천 = 온북 × (1 + 작년 남은 성장 × 반영률 ${nf0.format(rateOf(ym, CAT_ROW[g.category]) * 100)}%) · 남은 성장 ${parts.join(', ')}` : '';
 }
 function renderPM(){
   const ms = D.pmMonths || [], groups = D.partnerGroups || [];
@@ -501,17 +561,20 @@ function renderPM(){
   $('t-pm').innerHTML = html;
 }
 
-function render(){ renderSide(); render3m(); renderPartner(); renderPM(); renderCompare(); renderRefs(); }
+function render(){ renderSide(); render3m(); renderRates(); renderPartner(); renderPM(); renderCompare(); renderRefs(); }
 
 // ── FCST 저장 (서버) ────────────────────────────────────────
 function changedKeys(){
   const ks = new Set();
   for (const k of Object.keys(draft)) if (draft[k] !== saved[k]) ks.add(k);
   for (const k of Object.keys(draftNote)) if (draftNote[k] !== (savedNote[k] || '')) ks.add(k);
+  for (const k of Object.keys(rateDraft)) if (rateDraft[k] === null ? k in rateSaved : rateDraft[k] !== rateSaved[k]) ks.add('R|' + k);
   return [...ks];
 }
 function updateSaveState(){
   const n = changedKeys().length;
+  const nr = changedKeys().filter(k => k.startsWith('R|')).length;
+  if ($('rate-save')) { $('rate-save').disabled = !n || serverOK === false; $('rate-msg').textContent = nr ? `저장하지 않은 반영률 ${nr}건` : ''; }
   $('save').disabled = !n || serverOK === false;
   if (serverOK === false) $('save-msg').textContent = '서버 저장 기능이 아직 설치되지 않아 저장할 수 없어요(관리자 설치 후 바로 사용).';
   else if (n) $('save-msg').textContent = `저장하지 않은 FCST ${n}건`;
@@ -529,8 +592,12 @@ async function loadSaved(){
   try {
     const j = await api('load_guam_fcst');
     saved = {}; savedMeta = {};
-    savedNote = {};
-    for (const [k, x] of Object.entries(j.data || {})) { saved[k] = Number(x.value); savedMeta[k] = x; savedNote[k] = x.note || ''; }
+    savedNote = {}; rateSaved = {};
+    for (const [k, x] of Object.entries(j.data || {})) {
+      const [ym, , row] = k.split('|');
+      if (Number(row) >= RATE_BASE) { rateSaved[rateKey(ym, Number(row) - RATE_BASE)] = Number(x.value) / 100; continue; }
+      saved[k] = Number(x.value); savedMeta[k] = x; savedNote[k] = x.note || '';
+    }
     serverOK = true;
     $('save-msg').textContent = Object.keys(saved).length ? `서버에 저장된 FCST ${Object.keys(saved).length}건 반영` : '';
   } catch (e) {
@@ -560,27 +627,54 @@ $('t-partner').addEventListener('input', e => {
   updateSaveState();
 });
 $('save').addEventListener('click', async () => {
-  const entries = changedKeys().map(k => {
+  const entries = changedKeys().flatMap(k => {
+    if (k.startsWith('R|')) {
+      const rk = k.slice(2), [ym, cr] = [rk.slice(0, 7), Number(rk.slice(8))];
+      const v = rateDraft[rk];
+      return BOTH.map(c => ({key: key(ym, c, RATE_BASE + cr), value: v === null ? null : Math.round(v * 100), note: '반영률', rate: rk}));
+    }
+    return [k];
+  }).map(k => {
+    if (typeof k !== 'string') return k;
     const [ym, course, row] = k.split('|');
     if (k in draft && draft[k] === null) return {key: k, value: null};
-    const value = k in draft ? draft[k] : (k in saved ? saved[k] : cell(ym, course, Number(row)).fcstRev);
+    const value = k in draft ? draft[k] : (k in saved ? saved[k] : sugRev(ym, course, Number(row)));
     return value == null ? null : {key: k, value: Math.round(value * 100) / 100, note: noteOf(k)};
   }).filter(Boolean);
   if (!entries.length) return;
   $('save').disabled = true; $('save-msg').textContent = '저장 중…';
   try {
     await api('save_guam_fcst', {entries});
-    for (const {key: k, value, note} of entries) {
+    for (const {key: k, value, note, rate} of entries) {
+      if (rate) { if (value === null) delete rateSaved[rate]; else rateSaved[rate] = value / 100; continue; }
       if (value === null) { delete saved[k]; delete savedNote[k]; } else { saved[k] = value; savedNote[k] = note || ''; }
     }
-    draft = {}; draftNote = {};
-    $('save-msg').textContent = `서버에 FCST ${entries.length}건 저장했어요 · 엑셀·PPT 받기에 바로 반영돼요`;
+    draft = {}; draftNote = {}; rateDraft = {};
+    $('save-msg').textContent = `서버에 ${entries.length}건 저장했어요 · 엑셀·PPT 받기에 바로 반영돼요`;
+    if ($('rate-msg')) $('rate-msg').textContent = entries.some(e => e.rate) ? '반영률 저장했어요' : '';
     render();
   } catch (e) {
     $('save-msg').textContent = '저장 실패: ' + e.message;
     updateSaveState();
   }
 });
+
+// 반영률 입력·적용
+$('t-rates').addEventListener('input', e => {
+  const x = e.target; if (!x.dataset.rk) return;
+  rateDraft[x.dataset.rk] = x.value === '' ? null : Math.max(0, Number(x.value)) / 100;
+  x.classList.add('chg');
+  afterRateChange();
+});
+$('t-rates').addEventListener('click', e => {
+  const b = e.target.closest('button[data-ap]'); if (!b) return;
+  const [ym, cr] = [b.dataset.ap.slice(0, 7), Number(b.dataset.ap.slice(8))];
+  rateDraft[b.dataset.ap] = rateRec(ym, cr);
+  renderRates(); afterRateChange();
+});
+$('rate-rec-all').addEventListener('click', () => { for (const ym of rateMonths()) for (const x of D.rates.filter(v => v.month === ym)) rateDraft[rateKey(ym, x.row)] = x.recRate; renderRates(); afterRateChange(); });
+$('rate-reset').addEventListener('click', () => { for (const ym of rateMonths()) for (const x of D.rates.filter(v => v.month === ym)) { const k = rateKey(ym, x.row); rateDraft[k] = k in rateSaved ? null : 1; } renderRates(); afterRateChange(); });
+$('rate-save').addEventListener('click', () => $('save').click());
 
 // ── 선택 ────────────────────────────────────────────────────
 function seg(id, fn){ $(id).addEventListener('click', e => { const b = e.target.closest('button[data-v]'); if (b && !b.disabled) fn(b.dataset.v); }); }
@@ -630,15 +724,16 @@ async function sheetPath(zip, name){
   return 'xl/' + target.replace(/^\/?xl\//, '');
 }
 // FCST 시트에 넣을 값: 저장(또는 저장 전 수정)한 거래처만 — 나머지는 이미 추천값·추천 사유가 들어 있음
+const anyRate = () => Object.values(rateSaved).some(v => v !== 1) || Object.values(rateDraft).some(v => v !== null && v !== 1);
 function excelPatches(){
-  const em = D.excelMap, out = [];
+  const em = D.excelMap, out = [], allRate = anyRate();
   if (!em) return out;
   for (const [ymRow, sheetRow] of Object.entries(em.rows)) {
     const [ym, row] = [ymRow.slice(0, 7), Number(ymRow.slice(8))];
     for (const [course, col] of Object.entries(em.cols)) {
       const k = key(ym, course, row);
       const touched = k in saved || k in draft || k in draftNote;
-      if (!touched) continue;
+      if (!touched && !allRate) continue;
       const v = fcOne(ym, course, row);
       const edited = (k in draft && draft[k] !== null) || (k in draftNote && draftNote[k] !== (savedNote[k] || ''));
       const reverted = k in draft && draft[k] === null;
@@ -652,17 +747,17 @@ function excelPatches(){
   return out;
 }
 function pmPatches(){
-  const pm = D.excelMap && D.excelMap.pm, out = [];
+  const pm = D.excelMap && D.excelMap.pm, out = [], allRate = anyRate();
   if (!pm) return out;
   for (const g of D.partnerGroups) for (const ym of D.pmMonths) {
     if (D.monthStatus[ym] === '마감') continue;
     for (const c of BOTH) {
       const ref = pm.fc[`${g.name}|${c}|${ym}`];
-      if (!ref || !g.rows.some(r => { const k = key(ym, c, r); return k in saved || k in draft; })) continue;
+      if (!ref || (!allRate && !g.rows.some(r => { const k = key(ym, c, r); return k in saved || k in draft; }))) continue;
       const v = grpFc(ym, [c], g.rows);
       out.push({ref, kind: 'num', val: v == null ? null : Math.round(v * 100) / 100});
     }
-    const nref = pm.note[`${g.name}|${ym}`], n = pmNotes(g, ym);
+    const nref = pm.note[`${g.name}|${ym}`], n = pmNotes(g, ym) || (allRate ? pmAuto(g, ym) : '');
     if (nref && n) out.push({ref: nref, kind: 'str', val: n});
   }
   return out;
@@ -777,6 +872,7 @@ async function downloadPpt(btn){
   const t = Date.now();
   D = await fetch('data/guam/guam_golf.json?t=' + t).then(r => r.json());
   for (const x of D.rows) IDX[x.month + '|' + x.course + '|' + x.row] = x;
+  for (const m of D.multipliers) CAT_ROW[m.category] = m.row;
   for (const m of D.rowsMeta) { if (m.parent) { parentOf[m.row] = m.parent; (kids[m.parent] = kids[m.parent] || []).push(m.row); } }
   if (!parentOf[61]) { parentOf[61] = 13; (kids[13] = kids[13] || []).push(61); }
   for (const m of D.rowsMeta) { let d = 0, p = parentOf[m.row]; while (p) { d++; p = parentOf[p]; } depth[m.row] = d; }

@@ -142,7 +142,7 @@ th.we{color:#ffb4a8}
 'use strict';
 const $ = id => document.getElementById(id);
 const RATE = 1480;
-let D = null, T = null, saved = {};
+let D = null, T = null, saved = {}, rates = {};   // rates: 'YYYY-MM|구분행' → 반영률 (서버 키 9xx)
 const S = { course:'', ym:null, metric:'pax', cur:'USD', view:'net', days:7, hideZero:true };
 const nf0 = new Intl.NumberFormat('ko-KR', {maximumFractionDigits:0});
 const nf1 = new Intl.NumberFormat('ko-KR', {minimumFractionDigits:1, maximumFractionDigits:1});
@@ -191,10 +191,19 @@ function series(ym, r){
 // FCST: 저장값 → 추천 (잎 행), 상위 행 = 하위 합 — 온북·FCST 화면과 같은 규칙
 function fcOne(ym, c, r){
   const k = `${ym}|${c}|${r}`;
-  if (!kids[r] || !kids[r].length) return k in saved ? saved[k] : (cell(ym, c, r).fcstRev ?? null);
+  if (!kids[r] || !kids[r].length) return k in saved ? saved[k] : sug(ym, c, r);
   let s = 0, any = false;
   for (const ch of kids[r]) { const v = fcOne(ym, c, ch); if (v != null) { s += v; any = true; } }
-  return any ? s : (cell(ym, c, r).fcstRev ?? null);
+  return any ? s : sug(ym, c, r);
+}
+// 추천 = 온북 × (1 + 작년 남은 성장 × 반영률) — 온북·FCST 화면과 같은 식
+function sug(ym, c, r){
+  const x = cell(ym, c, r);
+  if (x.actRev == null || !x.fcstCategory) return x.fcstRev ?? null;
+  const base = D.multipliers.find(m => m.category === x.fcstCategory), mu = base && D.multipliers.find(m => m.month === ym && m.course === c && m.row === base.row);
+  if (!mu) return x.fcstRev ?? null;
+  const rt = rates[`${ym}|${base.row}`] ?? 1;
+  return x.actRev * (1 + (mu.revMult - 1) * rt);
 }
 function fc(ym, r){ let s = 0, any = false; for (const c of courses()) { const v = fcOne(ym, c, r); if (v != null) { s += v; any = true; } } return any ? s : null; }
 
@@ -282,7 +291,11 @@ async function loadSaved(){
     const url = window.GSNAuth && GSNAuth.getApiUrl(), tk = window.GSNAuth && GSNAuth.getToken();
     if (!url || !tk) return;
     const j = await fetch(url + '?action=load_guam_fcst&token=' + encodeURIComponent(tk)).then(r => r.json());
-    if (j && j.status === 'ok') { saved = {}; for (const [k, x] of Object.entries(j.data || {})) saved[k] = Number(x.value); renderWatch(); }
+    if (j && j.status === 'ok') {
+      saved = {}; rates = {};
+      for (const [k, x] of Object.entries(j.data || {})) { const [ym, , row] = k.split('|'); if (Number(row) >= 900) rates[`${ym}|${Number(row) - 900}`] = Number(x.value) / 100; else saved[k] = Number(x.value); }
+      renderWatch();
+    }
   } catch (_) { /* 저장값이 없으면 추천으로 */ }
 }
 

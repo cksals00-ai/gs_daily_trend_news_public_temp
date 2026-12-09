@@ -90,6 +90,9 @@ PARTNER_GROUPS = [
     ('현지', '군인', (63,)),
 ]
 PM_BACK, PM_AHEAD = 3, 2          # 거래처별 월별: 지난 3개월 + 이번 달 + 다음 2개월
+# 남은 성장 반영률: 기본 100%(작년 흐름 그대로). 추천 = 100%와 (올해 최근 4주 증가율 ÷ 작년 같은 4주 증가율)의 중간값
+#   — 50~150%, 5% 단위, 근거가 얇으면 100%. 추천은 화면에서 '추천 적용'으로만 반영(자동 적용 안 함 — 4주 비교도 흔들림이 큼)
+RATE_DAYS, RATE_MIN, RATE_MAX = 28, 0.5, 1.5
 
 
 # ── 원본 읽기 ──────────────────────────────────────────────────────────────
@@ -298,7 +301,8 @@ def main():
     meta = row_meta(wbf['Dec'])
     plan_path = day_dir / '2027_괌_사업계획_비공개.json'
     plan = json.loads(plan_path.read_text(encoding='utf-8'))['monthly'] if plan_path.exists() else {}
-    out_rows, mult_rows, status, daily_rows = [], [], {}, []
+    out_rows, mult_rows, status, daily_rows, rate_rows = [], [], {}, [], []
+    t_ly14 = t_ly - timedelta(days=RATE_DAYS)
 
     for ym in VIEW_MONTHS:
         y, m = map(int, ym.split('-'))
@@ -332,6 +336,30 @@ def main():
         mtd = SheetCalc(feb, m, agg_of(hr, keep, lambda r: not r['cancelled'] and not r['no_show'] and r['Start date'] and r['Start date'] <= mtd_end), statics=False) if is_cur else None
         ly_mtd = SheetCalc(feb, m, agg_of(ly_rows, keep, lambda r: not r['cancelled'] and not r['no_show'] and r['Start date'] and r['Start date'] <= ly_mtd_end), statics=False) if is_cur else None
         pc = plan.get(ym, {})
+        rate_of = {}
+        if live:
+            ly14 = SheetCalc(feb, m, agg_of(ly_rows, keep, lambda r: active_at(r, t_ly14)), statics=False)
+            ty14 = SheetCalc(feb, m, agg_of(hr, keep, lambda r: active_at(r, t_now - timedelta(days=RATE_DAYS))), statics=False)
+            for cr in CAT_ROWS:
+                lo = lo14 = to = to14 = lo14_p = to14_p = 0.0
+                for C in COLS.values():
+                    lo += ly_otb(f"{C['ar']}{cr}") or 0; lo14 += ly14(f"{C['ar']}{cr}") or 0
+                    to += now(f"{C['ar']}{cr}") or 0; to14 += ty14(f"{C['ar']}{cr}") or 0
+                    lo14_p += ly14(f"{C['ap']}{cr}") or 0; to14_p += ty14(f"{C['ap']}{cr}") or 0
+                g_ly = lo / lo14 - 1 if lo14 > 0 else None
+                g_ty = to / to14 - 1 if to14 > 0 else None
+                why = None
+                if g_ly is None or g_ty is None or lo14_p < MIN_LY_OTB_PAX or to14_p < MIN_LY_OTB_PAX:
+                    why = '4주 전 예약이 적어 100%(작년 흐름 그대로)'
+                elif g_ly < 0.02:
+                    why = '작년 같은 4주에 거의 늘지 않아 100%(작년 흐름 그대로)'
+                raw = None if why else g_ty / g_ly
+                rec = 1.0 if why else min(RATE_MAX, max(RATE_MIN, round((1 + raw) / 2 * 20) / 20))
+                rate_of[cr] = rec
+                rate_rows.append({'month': ym, 'row': cr, 'category': CAT_NAME[cr], 'recRate': rec,
+                                  'lyGrow14': None if g_ly is None else round(g_ly, 4), 'tyGrow14': None if g_ty is None else round(g_ty, 4),
+                                  'lyOtb14Rev': round(lo14, 2), 'lyOtbRev': round(lo, 2), 'tyOtb14Rev': round(to14, 2), 'tyOtbRev': round(to, 2),
+                                  'rawRatio': None if raw is None else round(raw, 3), 'note': why})
 
         for course, C in COLS.items():
             mult_of = {}
@@ -384,7 +412,8 @@ def main():
                     fc_p, fc_r = act_p, act_r                       # 마감된 달: FCST = 최종 실적
                 elif act_p is not None and cat:
                     mu = next(x for x in mult_rows if x['month'] == ym and x['course'] == course and x['row'] == cat)
-                    fc_p, fc_r = act_p * mu['paxMult'], act_r * mu['revMult']
+                    rt = 1.0                                        # 기본 반영률 100% (추천은 화면에서 적용)
+                    fc_p, fc_r = act_p * (1 + (mu['paxMult'] - 1) * rt), act_r * (1 + (mu['revMult'] - 1) * rt)
                 if live:
                     c_p, c_r = chk(f"{C['ap']}{r}"), chk(f"{C['ar']}{r}")
                     p1, r1 = d1(f"{C['ap']}{r}"), d1(f"{C['ar']}{r}")
@@ -465,10 +494,12 @@ def main():
         'excel': XLSX_NAME,
         'mtdThrough': str(as_of - timedelta(days=1)),
     }
+    data['rates'] = rate_rows
+    data['rateRule'] = f'추천 반영률 = 100%와 (올해 최근 {RATE_DAYS // 7}주 예약 증가율 ÷ 작년 같은 {RATE_DAYS // 7}주 증가율)의 중간값 ({int(RATE_MIN*100)}~{int(RATE_MAX*100)}%, 5% 단위)'
     data['partnerGroups'] = [{'category': c, 'name': n, 'rows': list(rs)} for c, n, rs in PARTNER_GROUPS]
     data['pmMonths'] = [ym_add(cm, k) for k in range(-PM_BACK, PM_AHEAD + 1) if ym_add(cm, k) in VIEW_MONTHS]
     data['excelMap'] = finish_excel(a.out_dir / XLSX_NAME, idx, rows_meta, live_months, as_of, extracted, t_d1, t_d7,
-                                    data['pmMonths'], status, mult_rows)
+                                    data['pmMonths'], status, mult_rows, rate_rows)
     (a.out_dir / 'guam_golf.json').write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     daily = {'asOf': str(as_of), 'extractedAt': data['extractedAt'], 'dates': [str(d) for d in trend_days],
              'note': '각 날짜 하루 끝(23:59) 온북 — 예약 생성·취소 시각으로 다시 계산. 마지막 날은 추출 시각까지.',
@@ -489,7 +520,7 @@ DELTA_FMT = '[Blue]"▲"#,##0;[Red]"▼"#,##0;0'
 GROW_FMT = '[Blue]"▲"0%;[Red]"▼"0%;0%'
 
 
-def finish_excel(xlsx, idx, rows_meta, live_months, as_of, extracted, t_d1, t_d7, pm_months=(), status=None, mult_rows=()):
+def finish_excel(xlsx, idx, rows_meta, live_months, as_of, extracted, t_d1, t_d7, pm_months=(), status=None, mult_rows=(), rate_rows=()):
     """매일 엑셀 마무리: ① 'Last Week' 칸 자동 채움 ② FCST 시트 ③ 예약비교 시트. 화면이 FCST 저장값을 넣을 칸 위치를 돌려준다."""
     wb = openpyxl.load_workbook(xlsx)
     fill_last_week(wb, idx, t_d7)
@@ -548,7 +579,7 @@ def _ym_ko(ym):
     return f'{ym[2:4]}년 {int(ym[5:])}월'
 
 
-def add_fcst_sheet(wb, idx, rows_meta, live_months, as_of, extracted, mult_rows=()):
+def add_fcst_sheet(wb, idx, rows_meta, live_months, as_of, extracted, mult_rows=(), rate_rows=()):
     """FCST 시트: 달별 블록 — 구분·거래처 × (망길라오 8칸 | 탈로포포 8칸 | 합계 6칸).
     거래처(맨 아래 단계) FCST 칸은 노란색 = 고쳐도 되는 칸, 사유 칸 = 저장한 사유(없으면 추천 근거)."""
     from openpyxl.utils import get_column_letter as L
@@ -570,6 +601,7 @@ def add_fcst_sheet(wb, idx, rows_meta, live_months, as_of, extracted, mult_rows=
     ws.column_dimensions['N'].width = 34
     emap = {'sheet': 'FCST', 'cols': {'망길라오': {'fcst': 'D', 'src': 'E', 'note': 'F'}, '탈로포포': {'fcst': 'L', 'src': 'M', 'note': 'N'}}, 'rows': {}}
     mult = {(m['month'], m['course'], m['category']): m for m in mult_rows}
+    rate = {(x['month'], x['category']): x['recRate'] for x in rate_rows}
     metas = [m for m in rows_meta if not m.get('dup')]
     kids = defaultdict(list)
     for m in metas:
@@ -610,8 +642,9 @@ def add_fcst_sheet(wb, idx, rows_meta, live_months, as_of, extracted, mult_rows=
                     ws[f'{E_}{rr}'] = '추천' if v is not None else None
                     mu = mult.get((ym, course, x.get('fcstCategory')))
                     if v is not None and mu:
-                        ws[f'{F_}{rr}'] = (f"추천 = 온북 × {mu['category']} 배수 {mu['revMult']:.2f}" +
-                                           (' (작년 이맘때 예약이 적어 아웃바운드 배수)' if mu.get('fallback') else ''))
+                        rt = rate.get((ym, mu['category']), 1.0)
+                        ws[f'{F_}{rr}'] = (f"추천 = 온북 × (1 + 작년 남은 성장 {(mu['revMult'] - 1) * 100:.0f}% × 반영률 {rt * 100:.0f}%)" +
+                                           (' · 작년 이맘때 예약이 적어 아웃바운드 배수' if mu.get('fallback') else ''))
                     else:
                         ws[f'{F_}{rr}'] = None
                     ws[f'{F_}{rr}'].font = st['note']
@@ -649,7 +682,7 @@ def add_fcst_sheet(wb, idx, rows_meta, live_months, as_of, extracted, mult_rows=
     return emap
 
 
-def add_partner_month_sheet(wb, idx, pm_months, status, mult_rows, as_of, extracted):
+def add_partner_month_sheet(wb, idx, pm_months, status, mult_rows, as_of, extracted, rate_rows=()):
     """거래처별 월별: 거래처 묶음 × (망길라오·탈로포포·합계) × 달. 지난 달 = 실적, 이번 달부터 = 온북 | FCST, 아래 줄 = 사유."""
     from openpyxl.utils import get_column_letter as L
     st = _styles()
@@ -693,6 +726,7 @@ def add_partner_month_sheet(wb, idx, pm_months, status, mult_rows, as_of, extrac
         ws.column_dimensions[L(cc)].width = 11
     yellow = st['in_fill'].__class__('solid', fgColor='FFF200')
     mult = {(m['month'], m['course'], m['category']): m for m in mult_rows}
+    rate = {(x['month'], x['category']): x['recRate'] for x in rate_rows}
     emap = {'sheet': '거래처별 월별', 'fc': {}, 'note': {}}
     r = h2 + 1
     cur_cat = None
@@ -741,8 +775,8 @@ def add_partner_month_sheet(wb, idx, pm_months, status, mult_rows, as_of, extrac
             for course in ('망길라오', '탈로포포'):
                 m = mult.get((ym, course, cat))
                 if m and (tot(ym, course, 'actRev') or 0) > 0:
-                    parts.append(f"{course} ×{m['revMult']:.2f}")
-            ws.cell(r, ci, (f'추천 = 온북 × {cat} 배수 (' + ', '.join(parts) + ')') if parts else None)
+                    parts.append(f"{course} +{(m['revMult'] - 1) * 100:.0f}%")
+            ws.cell(r, ci, (f'추천 = 온북 × (1 + 작년 남은 성장 × 반영률 {rate.get((ym, cat), 1.0) * 100:.0f}%) · 남은 성장 ' + ', '.join(parts)) if parts else None)
             ws.merge_cells(start_row=r, start_column=ci, end_row=r, end_column=ci + 1)
             ws.cell(r, ci).alignment = st['Alignment'](wrap_text=True, vertical='top')
             emap['note'][f'{name}|{ym}'] = f"{cc['otb']}{r}"
