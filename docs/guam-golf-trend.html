@@ -41,9 +41,10 @@ thead th{color:var(--muted);font-weight:600;font-size:12.5px;background:var(--pa
 thead tr.band th{text-align:center;border-bottom:1px solid #4a5263}
 th:first-child,td:first-child{text-align:left}
 tbody th{font-weight:600}
-tr.lv0 td,tr.lv0 th{background:#2a2414;font-weight:700}
-tr.lv1 td,tr.lv1 th{background:#232833;font-weight:700}
-tr.lv2 td{font-weight:600}
+tr.lv0 td,tr.lv0 th{background:#2e2712;font-weight:700}
+tr.lv1 td,tr.lv1 th{background:#182a40;font-weight:700}
+tr.lv2 td,tr.lv2 th{background:#1b3024;font-weight:700}
+tr.lv3 td,tr.lv3 th{background:#2b2238;font-weight:600}
 td.name{white-space:normal;min-width:180px}
 .ind1{padding-left:14px}.ind2{padding-left:28px}.ind3{padding-left:42px}.ind4{padding-left:56px}
 .up{color:var(--up)}.down{color:var(--down)}.muted{color:var(--muted)}.na{color:#6b7280}
@@ -222,7 +223,7 @@ function renderSummary(){
 
 // ── 매일 예약량 / 매일 온북 (구분별) ───────────────────────
 const dep = m => [61, 62, 63].includes(m.row) ? m.depth - 1 : m.depth;   // 중간 '현지'(13행) 숨김 → 아래 현지 한 단계 올림
-function rowClass(m){ const d = dep(m); return d === 0 ? 'lv0' : d === 1 ? 'lv1' : !m.leaf ? 'lv2' : ''; }
+function rowClass(m){ return ['lv0', 'lv1', 'lv2', 'lv3'][dep(m)] || ''; }   // 합계·아웃바운드/현지·한국/일본·회원/개인/여행사·거래처
 function renderDaily(){
   const ym = S.ym, rev = S.metric === 'rev', n = T.dates.length, N = S.days;
   const idx = Array.from({length: N}, (_, i) => n - N + i);        // 보여줄 날짜 위치

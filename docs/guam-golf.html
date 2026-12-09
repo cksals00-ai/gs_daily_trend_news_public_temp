@@ -46,9 +46,10 @@ thead th{color:var(--muted);font-weight:600;font-size:12.5px;background:var(--pa
 thead tr.band th{text-align:center;border-bottom:1px solid #4a5263}
 th:first-child,td:first-child{text-align:left}
 tbody th{font-weight:600}
-tr.lv0 td,tr.lv0 th{background:#2a2414;font-weight:700}
-tr.lv1 td,tr.lv1 th{background:#232833;font-weight:700}
-tr.lv2 td,tr.lv2 th{font-weight:600}
+tr.lv0 td,tr.lv0 th{background:#2e2712;font-weight:700}
+tr.lv1 td,tr.lv1 th{background:#182a40;font-weight:700}
+tr.lv2 td,tr.lv2 th{background:#1b3024;font-weight:700}
+tr.lv3 td,tr.lv3 th{background:#2b2238;font-weight:600}
 tr.total td,tr.total th{background:#2a2414;font-weight:700;border-top:2px solid var(--gold)}
 td.name{white-space:normal;min-width:180px}
 .ind1{padding-left:14px}.ind2{padding-left:28px}.ind3{padding-left:42px}.ind4{padding-left:56px}
@@ -146,7 +147,7 @@ table.pm td.fcv{color:var(--gold);font-weight:600}
     <section class="side-box">
       <h2>표시</h2>
       <label class="toggle">전일 대비도 보기<input type="checkbox" id="opt-d1"></label>
-      <label class="toggle">객단가 (REV ÷ PAX)<input type="checkbox" id="opt-adr"></label>
+      <label class="toggle">객단가 (REV ÷ PAX, 원화 천원)<input type="checkbox" id="opt-adr"></label>
       <label class="toggle">0인 행 숨기기<input type="checkbox" id="opt-zero" checked></label>
     </section>
     <nav class="side-box menu">
@@ -259,6 +260,9 @@ function gapCell(f, a){
   if (Math.abs(g) < 0.5) return '<span class="muted">0</span>';
   return g > 0 ? money(g) : `<span class="down">초과 ${money(-g)}</span>`;
 }
+// 객단가: 원화면 천원(1,480원 환산), 달러면 $
+function adrFmt(v){ if (v == null) return '<span class="na">—</span>'; return S.cur === 'KRW' ? nf1.format(v * RATE / 1000) : '$' + nf0.format(Math.round(v)); }
+const adrUnit = () => S.cur === 'KRW' ? '천원' : 'USD';
 function dlt(v, isMoney){
   if (v == null) return '<span class="na">—</span>';
   const r = Math.round(isMoney ? v : v);
@@ -413,7 +417,8 @@ function nameCell(m){
   const d = Math.min(depth[m.row] || 0, 4);
   return `<td class="name ind${d}">${ko}</td>`;
 }
-function rowClass(m){ const d = depth[m.row] || 0; return d === 0 ? 'lv0' : d === 1 ? 'lv1' : (kids[m.row] && kids[m.row].length) || d === 2 ? 'lv2' : ''; }
+// 단계별 색: 합계(금) · 아웃바운드/현지(파랑) · 한국/일본/기타(초록) · 회원/개인/여행사(보라) · 거래처(바탕)
+function rowClass(m){ const d = depth[m.row] || 0; return ['lv0', 'lv1', 'lv2', 'lv3'][d] || ''; }
 
 function renderPartner(){
   const ym = S.ym, st = D.monthStatus[ym];
@@ -465,11 +470,11 @@ function renderCompare(){
     $('h-compare').textContent = `${ymLabel(ym)} 실적 · 전년 비교`;
     $('sub-compare').textContent = `${where} · ${D.monthStatus[ym] === '마감' ? '마감된 달이라 1주 증감 대신 최종 실적과 전년 실적을 비교해요' : '이 달은 아직 예약 자료 범위 밖이에요'}`;
     $('th-compare').innerHTML = `<tr class="band"><th rowspan="2">구분 · 거래처</th><th colspan="${adr ? 3 : 2}">실적</th><th colspan="${adr ? 3 : 2}">전년 실적</th><th colspan="2">전년비</th></tr>
-      <tr><th>PAX</th>${adr ? '<th>객단가</th>' : ''}<th>REV</th><th>PAX</th>${adr ? '<th>객단가</th>' : ''}<th>REV</th><th>PAX</th><th>REV</th></tr>`;
+      <tr><th>PAX</th>${adr ? `<th>객단가 (${adrUnit()})</th>` : ''}<th>REV</th><th>PAX</th>${adr ? `<th>객단가 (${adrUnit()})</th>` : ''}<th>REV</th><th>PAX</th><th>REV</th></tr>`;
     $('t-compare').innerHTML = visibleRows(ym).map(m => {
       const p = sumField(ym, m.row, 'actPax'), r = sumField(ym, m.row, 'actRev'), lp = sumField(ym, m.row, 'lyPax'), lr = sumField(ym, m.row, 'lyRev');
-      return `<tr class="${rowClass(m)}">${nameCell(m)}<td>${pax(p)}</td>${adr ? `<td>${money(u(r,p))}</td>` : ''}<td>${money(r)}</td>
-        <td class="gap">${pax(lp)}</td>${adr ? `<td>${money(u(lr,lp))}</td>` : ''}<td>${money(lr)}</td><td class="gap">${yoy(p,lp)}</td><td>${yoy(r,lr)}</td></tr>`;
+      return `<tr class="${rowClass(m)}">${nameCell(m)}<td>${pax(p)}</td>${adr ? `<td>${adrFmt(u(r,p))}</td>` : ''}<td>${money(r)}</td>
+        <td class="gap">${pax(lp)}</td>${adr ? `<td>${adrFmt(u(lr,lp))}</td>` : ''}<td>${money(lr)}</td><td class="gap">${yoy(p,lp)}</td><td>${yoy(r,lr)}</td></tr>`;
     }).join('');
     return;
   }
@@ -479,7 +484,7 @@ function renderCompare(){
   const n = wd ? 5 : 3;
   const sub = `<th class="dt">${t0} 온북</th><th>1주 증감</th><th>${t7} 온북</th>` + (wd ? `<th>전일 증감</th><th>${t1} 온북</th>` : '');
   $('th-compare').innerHTML = `<tr class="band"><th rowspan="2">구분 · 거래처</th><th colspan="${n}">인원 (PAX)</th><th colspan="${n}">매출 (${unit()})</th>` +
-    (adr ? '<th colspan="2">객단가</th>' : '') + `<th colspan="4">작년 같은 날(${t0}) 대비</th></tr>
+    (adr ? `<th colspan="2">객단가 (${adrUnit()})</th>` : '') + `<th colspan="4">작년 같은 날(${t0}) 대비</th></tr>
     <tr>${sub}${sub}` + (adr ? `<th>${t0}</th><th>작년</th>` : '') + '<th>작년 PAX</th><th>전년비</th><th>작년 REV</th><th>전년비</th></tr>';
   $('t-compare').innerHTML = visibleRows(ym).map(m => {
     const f = k => sumField(ym, m.row, k);
@@ -488,7 +493,7 @@ function renderCompare(){
     return `<tr class="${rowClass(m)}">${nameCell(m)}` +
       `<td>${pax(p)}</td><td>${dlt(g(p,p7))}</td><td>${pax(p7)}</td>` + (wd ? `<td>${dlt(g(p,p1))}</td><td>${pax(p1)}</td>` : '') +
       `<td class="gap">${money(r)}</td><td>${dlt(g(r,r7), true)}</td><td>${money(r7)}</td>` + (wd ? `<td>${dlt(g(r,r1), true)}</td><td>${money(r1)}</td>` : '') +
-      (adr ? `<td class="gap">${money(u(r,p))}</td><td>${money(u(lr,lp))}</td>` : '') +
+      (adr ? `<td class="gap">${adrFmt(u(r,p))}</td><td>${adrFmt(u(lr,lp))}</td>` : '') +
       `<td class="gap">${pax(lp)}</td><td>${yoy(p,lp)}</td><td>${money(lr)}</td><td>${yoy(r,lr)}</td></tr>`;
   }).join('');
 }
