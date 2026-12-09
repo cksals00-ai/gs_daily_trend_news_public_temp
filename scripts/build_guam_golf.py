@@ -58,6 +58,38 @@ COLS = {'망길라오': dict(bp='L', br='M', ap='N', ar='P', lp='AG', lr='AH'),
 CAT_ROWS = (16, 21, 22, 40, 47, 58, 61)
 CAT_NAME = {16: '한국 회원', 21: '한국 개인', 22: '한국 여행사', 40: '일본 개인', 47: '일본 여행사', 58: '기타', 61: '현지'}
 MIN_LY_OTB_PAX = 20
+# 거래처별 월별 표 — 실무에서 부르는 거래처 묶음(엑셀 양식 행 기준). 숫자로 확인한 묶음:
+#   모두투어 = LT GUAM CORPORATION (E&F) · 퍼스트투어 = FIRST TOUR + LAND STAR TRAVEL · J&J = J&J Marketing(2026 B2B) + 이전 J&J
+PARTNER_GROUPS = [
+    ('한국 여행사', '퍼스트투어 (FIRST TOUR + LAND STAR)', (37, 36)),
+    ('한국 여행사', 'J&J (2026 B2B + 이전 J&J)', (31, 23)),
+    ('한국 여행사', '모두투어 (E&F)', (24,)),
+    ('한국 여행사', 'TOTO BOOKING', (33,)),
+    ('한국 여행사', 'NEW TTS TOUR', (26,)),
+    ('한국 여행사', 'LAND GOOD TOUR (LGT)', (32,)),
+    ('한국 여행사', '괌메이트', (25,)),
+    ('한국 여행사', 'LKD TOUR', (29,)),
+    ('한국 여행사', '그 밖의 한국 여행사', (27, 28, 30, 34, 35, 38)),
+    ('한국 회원', 'J&J 회원', (20,)),
+    ('한국 회원', '소노 회원 (개인)', (17, 18, 19)),
+    ('한국 개인', '한국 개인', (21,)),
+    ('일본 여행사', 'HIS', (48,)),
+    ('일본 여행사', 'Lam Lam Tour', (51,)),
+    ('일본 여행사', 'VELTRA', (55,)),
+    ('일본 여행사', 'PIH', (54,)),
+    ('일본 여행사', 'HTM', (49,)),
+    ('일본 여행사', 'GUAM TOUR', (52,)),
+    ('일본 여행사', 'Ken Travel', (50,)),
+    ('일본 여행사', '그 밖의 일본 여행사', (53, 56, 57)),
+    ('일본 개인', '일본 홈페이지', (41,)),
+    ('일본 개인', 'GORA', (42,)),
+    ('일본 개인', '그 밖의 일본 개인', (43, 44, 45, 46)),
+    ('기타', '기타 여행사 (괌조아·대건·그린휴 등)', (60,)),
+    ('기타', '기타 개인', (59,)),
+    ('현지', '현지', (62,)),
+    ('현지', '군인', (63,)),
+]
+PM_BACK, PM_AHEAD = 3, 2          # 거래처별 월별: 지난 3개월 + 이번 달 + 다음 2개월
 
 
 # ── 원본 읽기 ──────────────────────────────────────────────────────────────
@@ -433,7 +465,10 @@ def main():
         'excel': XLSX_NAME,
         'mtdThrough': str(as_of - timedelta(days=1)),
     }
-    data['excelMap'] = finish_excel(a.out_dir / XLSX_NAME, idx, rows_meta, live_months, as_of, extracted, t_d1, t_d7)
+    data['partnerGroups'] = [{'category': c, 'name': n, 'rows': list(rs)} for c, n, rs in PARTNER_GROUPS]
+    data['pmMonths'] = [ym_add(cm, k) for k in range(-PM_BACK, PM_AHEAD + 1) if ym_add(cm, k) in VIEW_MONTHS]
+    data['excelMap'] = finish_excel(a.out_dir / XLSX_NAME, idx, rows_meta, live_months, as_of, extracted, t_d1, t_d7,
+                                    data['pmMonths'], status, mult_rows)
     (a.out_dir / 'guam_golf.json').write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     daily = {'asOf': str(as_of), 'extractedAt': data['extractedAt'], 'dates': [str(d) for d in trend_days],
              'note': '각 날짜 하루 끝(23:59) 온북 — 예약 생성·취소 시각으로 다시 계산. 마지막 날은 추출 시각까지.',
@@ -454,15 +489,17 @@ DELTA_FMT = '[Blue]"▲"#,##0;[Red]"▼"#,##0;0'
 GROW_FMT = '[Blue]"▲"0%;[Red]"▼"0%;0%'
 
 
-def finish_excel(xlsx, idx, rows_meta, live_months, as_of, extracted, t_d1, t_d7):
+def finish_excel(xlsx, idx, rows_meta, live_months, as_of, extracted, t_d1, t_d7, pm_months=(), status=None, mult_rows=()):
     """매일 엑셀 마무리: ① 'Last Week' 칸 자동 채움 ② FCST 시트 ③ 예약비교 시트. 화면이 FCST 저장값을 넣을 칸 위치를 돌려준다."""
     wb = openpyxl.load_workbook(xlsx)
     fill_last_week(wb, idx, t_d7)
-    for name in ('FCST', '예약비교'):
+    for name in ('FCST', '예약비교', '거래처별 월별'):
         if name in wb.sheetnames:
             del wb[name]
-    emap = add_fcst_sheet(wb, idx, rows_meta, live_months, as_of, extracted)
+    emap = add_fcst_sheet(wb, idx, rows_meta, live_months, as_of, extracted, mult_rows)
     add_compare_sheet(wb, idx, rows_meta, live_months, as_of, extracted, t_d1, t_d7)
+    if pm_months:
+        emap['pm'] = add_partner_month_sheet(wb, idx, pm_months, status or {}, mult_rows, as_of, extracted)
     wb.calculation.fullCalcOnLoad = True
     wb.save(xlsx)
     return emap
@@ -511,8 +548,9 @@ def _ym_ko(ym):
     return f'{ym[2:4]}년 {int(ym[5:])}월'
 
 
-def add_fcst_sheet(wb, idx, rows_meta, live_months, as_of, extracted):
-    """FCST 시트: 달별 블록 — 구분·거래처 × (망길라오 7칸 | 탈로포포 7칸 | 합계 6칸). 거래처(맨 아래 단계) FCST 칸은 노란색 = 고쳐도 되는 칸."""
+def add_fcst_sheet(wb, idx, rows_meta, live_months, as_of, extracted, mult_rows=()):
+    """FCST 시트: 달별 블록 — 구분·거래처 × (망길라오 8칸 | 탈로포포 8칸 | 합계 6칸).
+    거래처(맨 아래 단계) FCST 칸은 노란색 = 고쳐도 되는 칸, 사유 칸 = 저장한 사유(없으면 추천 근거)."""
     from openpyxl.utils import get_column_letter as L
     st = _styles()
     ws = wb.create_sheet('FCST')
@@ -521,13 +559,17 @@ def add_fcst_sheet(wb, idx, rows_meta, live_months, as_of, extracted):
     ws['A2'] = ('FCST = 화면에서 저장한 값(FCST 기준 = 저장), 없으면 추천(지금 온북 × 작년 같은 날 → 마감 배수). '
                 '노란 칸을 고치면 소계·목표비·전년비가 다시 계산됩니다.')
     ws['A2'].font = st['note']
-    groups = [('망길라오', 2, True), ('탈로포포', 9, True), ('합계 (망길라오+탈로포포)', 16, False)]
-    heads7 = ['목표', '실적(온북)', 'FCST', 'FCST 기준', '목표비', '전년 실적', '전년비']
+    heads8 = ['목표', '실적(온북)', 'FCST', 'FCST 기준', '사유', '목표비', '전년 실적', '전년비']
     heads6 = ['목표', '실적(온북)', 'FCST', '목표비', '전년 실적', '전년비']
+    groups = [('망길라오', 2, heads8), ('탈로포포', 10, heads8), ('합계 (망길라오+탈로포포)', 18, heads6)]
+    last_c = 23
     ws.column_dimensions['A'].width = 30
-    for c in range(2, 22):
+    for c in range(2, last_c + 1):
         ws.column_dimensions[L(c)].width = 12
-    emap = {'sheet': 'FCST', 'cols': {'망길라오': {'fcst': 'D', 'src': 'E'}, '탈로포포': {'fcst': 'K', 'src': 'L'}}, 'rows': {}}
+    ws.column_dimensions['F'].width = 34
+    ws.column_dimensions['N'].width = 34
+    emap = {'sheet': 'FCST', 'cols': {'망길라오': {'fcst': 'D', 'src': 'E', 'note': 'F'}, '탈로포포': {'fcst': 'L', 'src': 'M', 'note': 'N'}}, 'rows': {}}
+    mult = {(m['month'], m['course'], m['category']): m for m in mult_rows}
     metas = [m for m in rows_meta if not m.get('dup')]
     kids = defaultdict(list)
     for m in metas:
@@ -539,68 +581,182 @@ def add_fcst_sheet(wb, idx, rows_meta, live_months, as_of, extracted):
         hr1, hr2 = r0 + 1, r0 + 2
         ws.cell(hr1, 1, '구분 · 거래처')
         ws.merge_cells(start_row=hr1, start_column=1, end_row=hr2, end_column=1)
-        for name, c0, seven in groups:
-            n = 7 if seven else 6
+        for name, c0, heads in groups:
             ws.cell(hr1, c0, name)
-            ws.merge_cells(start_row=hr1, start_column=c0, end_row=hr1, end_column=c0 + n - 1)
-            for i, h in enumerate(heads7 if seven else heads6):
+            ws.merge_cells(start_row=hr1, start_column=c0, end_row=hr1, end_column=c0 + len(heads) - 1)
+            for i, h in enumerate(heads):
                 ws.cell(hr2, c0 + i, h)
         for rr in (hr1, hr2):
-            for c in range(1, 22):
+            for c in range(1, last_c + 1):
                 cell = ws.cell(rr, c)
                 cell.fill, cell.font, cell.alignment, cell.border = st['hdr_fill'], st['hdr_font'], st['center'], st['border']
-        at = {}
-        r = hr2 + 1
+        at, r = {}, hr2 + 1
         for m in metas:
             at[m['row']] = r
             r += 1
         for m in metas:
             rr, row = at[m['row']], m['row']
-            lab = ws.cell(rr, 1, m['ko'])
-            lab.alignment = st['Alignment'](indent=min(m['depth'], 4))
+            ws.cell(rr, 1, m['ko']).alignment = st['Alignment'](indent=min(m['depth'], 4))
             leaf = not kids.get(row)
-            for course, c0 in (('망길라오', 2), ('탈로포포', 9)):
+            for course, c0 in (('망길라오', 2), ('탈로포포', 10)):
                 x = idx.get((ym, course, row), {})
-                B_, C_, D_, E_, F_, G_, H_ = (L(c0 + i) for i in range(7))
+                B_, C_, D_, E_, F_, G_, H_, I_ = (L(c0 + i) for i in range(8))
                 ws[f'{B_}{rr}'] = x.get('budgetRev')
                 ws[f'{C_}{rr}'] = x.get('actRev')
                 if leaf:
                     v = x.get('fcstRev')
                     ws[f'{D_}{rr}'] = round(v, 2) if v is not None else None
                     ws[f'{D_}{rr}'].fill = st['in_fill']
-                    ws[f'{E_}{rr}'] = '추천' if v is not None else ''
+                    ws[f'{E_}{rr}'] = '추천' if v is not None else None
+                    mu = mult.get((ym, course, x.get('fcstCategory')))
+                    if v is not None and mu:
+                        ws[f'{F_}{rr}'] = (f"추천 = 온북 × {mu['category']} 배수 {mu['revMult']:.2f}" +
+                                           (' (작년 이맘때 예약이 적어 아웃바운드 배수)' if mu.get('fallback') else ''))
+                    else:
+                        ws[f'{F_}{rr}'] = None
+                    ws[f'{F_}{rr}'].font = st['note']
                     emap['rows'][f'{ym}|{row}'] = rr
                 else:
                     ws[f'{D_}{rr}'] = '=SUM(' + ','.join(f'{D_}{at[k]}' for k in kids[row]) + ')'
-                ws[f'{F_}{rr}'] = f'=IF(N({B_}{rr})>0,{D_}{rr}/{B_}{rr},"")'
-                ws[f'{G_}{rr}'] = x.get('lyRev')
-                ws[f'{H_}{rr}'] = f'=IF(N({G_}{rr})>0,{D_}{rr}/{G_}{rr}-1,"")'
-                for col in (B_, C_, D_, G_):
+                ws[f'{G_}{rr}'] = f'=IF(N({B_}{rr})>0,{D_}{rr}/{B_}{rr},"")'
+                ws[f'{H_}{rr}'] = x.get('lyRev')
+                ws[f'{I_}{rr}'] = f'=IF(N({H_}{rr})>0,{D_}{rr}/{H_}{rr}-1,"")'
+                for col in (B_, C_, D_, H_):
                     ws[f'{col}{rr}'].number_format = USD_FMT
-                ws[f'{F_}{rr}'].number_format = PCT_FMT
-                ws[f'{H_}{rr}'].number_format = GROW_FMT
-            # 합계
-            P_, Q_, R_, S_, T_, U_ = (L(16 + i) for i in range(6))
-            ws[f'{P_}{rr}'] = f'=SUM(B{rr},I{rr})'
-            ws[f'{Q_}{rr}'] = f'=SUM(C{rr},J{rr})'
-            ws[f'{R_}{rr}'] = f'=SUM(D{rr},K{rr})'
-            ws[f'{S_}{rr}'] = f'=IF({P_}{rr}>0,{R_}{rr}/{P_}{rr},"")'
-            ws[f'{T_}{rr}'] = f'=SUM(G{rr},N{rr})'
-            ws[f'{U_}{rr}'] = f'=IF({T_}{rr}>0,{R_}{rr}/{T_}{rr}-1,"")'
-            for col in (P_, Q_, R_, T_):
+                ws[f'{G_}{rr}'].number_format = PCT_FMT
+                ws[f'{I_}{rr}'].number_format = GROW_FMT
+            R_, S_, T_, U_, V_, W_ = (L(18 + i) for i in range(6))
+            ws[f'{R_}{rr}'] = f'=SUM(B{rr},J{rr})'
+            ws[f'{S_}{rr}'] = f'=SUM(C{rr},K{rr})'
+            ws[f'{T_}{rr}'] = f'=SUM(D{rr},L{rr})'
+            ws[f'{U_}{rr}'] = f'=IF({R_}{rr}>0,{T_}{rr}/{R_}{rr},"")'
+            ws[f'{V_}{rr}'] = f'=SUM(H{rr},P{rr})'
+            ws[f'{W_}{rr}'] = f'=IF({V_}{rr}>0,{T_}{rr}/{V_}{rr}-1,"")'
+            for col in (R_, S_, T_, V_):
                 ws[f'{col}{rr}'].number_format = USD_FMT
-            ws[f'{S_}{rr}'].number_format = PCT_FMT
-            ws[f'{U_}{rr}'].number_format = GROW_FMT
+            ws[f'{U_}{rr}'].number_format = PCT_FMT
+            ws[f'{W_}{rr}'].number_format = GROW_FMT
             fill = st['top_fill'] if m['depth'] == 0 else st['sub_fill'] if not leaf else None
-            for c in range(1, 22):
+            for c in range(1, last_c + 1):
                 cell = ws.cell(rr, c)
                 cell.border = st['border']
-                if fill is not None and not (leaf and c in (4, 11)):
+                if fill is not None:
                     cell.fill = fill
                 if not leaf:
                     cell.font = st['bold']
         r0 = r + 1
     ws.freeze_panes = 'B4'
+    return emap
+
+
+def add_partner_month_sheet(wb, idx, pm_months, status, mult_rows, as_of, extracted):
+    """거래처별 월별: 거래처 묶음 × (망길라오·탈로포포·합계) × 달. 지난 달 = 실적, 이번 달부터 = 온북 | FCST, 아래 줄 = 사유."""
+    from openpyxl.utils import get_column_letter as L
+    st = _styles()
+    ws = wb.create_sheet('거래처별 월별')
+    ws['A1'] = f'괌 골프 거래처별 월별 실적·온북·FCST · 매출(USD) · 기준일 {as_of} (예약 추출 {extracted:%m/%d %H:%M})'
+    ws['A1'].font = st['title']
+    ws['A2'] = ('지난 달 = 최종 실적(취소 제외) · 이번 달부터 = 지금 온북과 FCST(화면에서 저장한 값, 없으면 추천 = 온북 × 작년 같은 날 → 마감 배수) · '
+                '사유 = 저장한 FCST 사유(없으면 추천 근거)')
+    ws['A2'].font = st['note']
+    open_m = [ym for ym in pm_months if status.get(ym) != '마감']
+    cols, c = {}, 3
+    for ym in pm_months:
+        if ym in open_m:
+            cols[ym] = {'otb': L(c), 'fc': L(c + 1)}
+            c += 2
+        else:
+            cols[ym] = {'act': L(c)}
+            c += 1
+    last_c = c - 1
+    h1, h2 = 4, 5
+    ws.cell(h1, 1, '거래처'); ws.cell(h1, 2, '골프장')
+    ws.merge_cells(start_row=h1, start_column=1, end_row=h2, end_column=1)
+    ws.merge_cells(start_row=h1, start_column=2, end_row=h2, end_column=2)
+    for ym in pm_months:
+        cc = cols[ym]
+        first = cc.get('act') or cc['otb']
+        ci = openpyxl.utils.column_index_from_string(first)
+        ws.cell(h1, ci, _ym_ko(ym))
+        if 'otb' in cc:
+            ws.merge_cells(start_row=h1, start_column=ci, end_row=h1, end_column=ci + 1)
+            ws.cell(h2, ci, '온북'); ws.cell(h2, ci + 1, 'FCST')
+        else:
+            ws.cell(h2, ci, '실적')
+    for rr in (h1, h2):
+        for cc in range(1, last_c + 1):
+            cell = ws.cell(rr, cc)
+            cell.fill, cell.font, cell.alignment, cell.border = st['hdr_fill'], st['hdr_font'], st['center'], st['border']
+    ws.column_dimensions['A'].width = 34
+    ws.column_dimensions['B'].width = 10
+    for cc in range(3, last_c + 1):
+        ws.column_dimensions[L(cc)].width = 11
+    yellow = st['in_fill'].__class__('solid', fgColor='FFF200')
+    mult = {(m['month'], m['course'], m['category']): m for m in mult_rows}
+    emap = {'sheet': '거래처별 월별', 'fc': {}, 'note': {}}
+    r = h2 + 1
+    cur_cat = None
+    for cat, name, rows in PARTNER_GROUPS:
+        def tot(ym, course, f):
+            vs = [idx.get((ym, course, x), {}).get(f) for x in rows]
+            vs = [v for v in vs if v is not None]
+            return round(sum(vs), 2) if vs else None
+        has = any((tot(ym, co, 'actRev') or 0) or (tot(ym, co, 'fcstRev') or 0) for ym in pm_months for co in ('망길라오', '탈로포포'))
+        if not has:
+            continue
+        if cat != cur_cat:
+            ws.cell(r, 1, cat).font = st['bold']
+            for cc in range(1, last_c + 1):
+                ws.cell(r, cc).fill = st['top_fill']
+            cur_cat = cat
+            r += 1
+        top = r
+        for course in ('망길라오', '탈로포포'):
+            ws.cell(r, 1, name if course == '망길라오' else None)
+            ws.cell(r, 2, course)
+            for ym in pm_months:
+                cc = cols[ym]
+                if 'act' in cc:
+                    ws[f"{cc['act']}{r}"] = tot(ym, course, 'actRev')
+                else:
+                    ws[f"{cc['otb']}{r}"] = tot(ym, course, 'actRev')
+                    ws[f"{cc['fc']}{r}"] = tot(ym, course, 'fcstRev')
+                    ws[f"{cc['fc']}{r}"].fill = st['in_fill']
+                    emap['fc'][f'{name}|{course}|{ym}'] = f"{cc['fc']}{r}"
+            r += 1
+        ws.cell(r, 2, '합계').font = st['bold']
+        for cc in range(3, last_c + 1):
+            col = L(cc)
+            ws[f'{col}{r}'] = f'=IF(COUNT({col}{top}:{col}{top + 1})=0,"",SUM({col}{top}:{col}{top + 1}))'
+            ws[f'{col}{r}'].fill = yellow
+            ws[f'{col}{r}'].font = st['bold']
+        r += 1
+        ws.cell(r, 2, '사유')
+        for ym in pm_months:
+            cc = cols[ym]
+            if 'otb' not in cc:
+                continue
+            ci = openpyxl.utils.column_index_from_string(cc['otb'])
+            parts = []
+            for course in ('망길라오', '탈로포포'):
+                m = mult.get((ym, course, cat))
+                if m and (tot(ym, course, 'actRev') or 0) > 0:
+                    parts.append(f"{course} ×{m['revMult']:.2f}")
+            ws.cell(r, ci, (f'추천 = 온북 × {cat} 배수 (' + ', '.join(parts) + ')') if parts else None)
+            ws.merge_cells(start_row=r, start_column=ci, end_row=r, end_column=ci + 1)
+            ws.cell(r, ci).alignment = st['Alignment'](wrap_text=True, vertical='top')
+            emap['note'][f'{name}|{ym}'] = f"{cc['otb']}{r}"
+        ws.row_dimensions[r].height = 30
+        for rr in range(top, r + 1):
+            for cc in range(1, last_c + 1):
+                cell = ws.cell(rr, cc)
+                cell.border = st['border']
+                if rr < r and cc >= 3:
+                    cell.number_format = USD_FMT
+            ws.cell(rr, 1).alignment = st['Alignment'](vertical='top', wrap_text=True)
+        ws.cell(r, 2).font = st['note']
+        r += 1
+    ws.freeze_panes = 'C6'
     return emap
 
 

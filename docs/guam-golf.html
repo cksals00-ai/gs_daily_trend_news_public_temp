@@ -79,6 +79,11 @@ details.ref[open] summary{color:var(--fg);margin-bottom:10px}
 .howto .ex b{color:var(--gold)}
 th.dt{color:var(--fg)}
 td.gap{border-left:1px solid #4a5263}
+table.pm td.name{min-width:200px}
+table.pm tr.pmtot td{background:#3a3216;color:#ffe08a;font-weight:700}
+table.pm tr.pmnote td{color:var(--fg);font-size:12px;white-space:normal;text-align:left;border-bottom:2px solid #4a5263}
+table.pm tr.pmnote td.auto{color:#9aa3b2}
+table.pm td.fcv{color:var(--gold);font-weight:600}
 @media(max-width:900px){.layout{grid-template-columns:1fr;padding:12px}aside.side{position:static}.months{grid-template-columns:repeat(6,1fr)}header.top .stamp{margin-left:0}}
 </style>
 </head>
@@ -165,6 +170,16 @@ td.gap{border-left:1px solid #4a5263}
         <tbody id="t-partner"></tbody>
       </table></div>
       <div class="savebar"><span id="save-msg"></span><button class="primary" id="save" type="button" disabled>FCST 저장</button></div>
+    </section>
+
+    <section class="card" id="sec-pm">
+      <h2>거래처별 월별 · 실적·온북·FCST</h2>
+      <p class="sub" id="sub-pm"></p>
+      <div class="tw"><table class="pm">
+        <thead id="th-pm"></thead>
+        <tbody id="t-pm"></tbody>
+      </table></div>
+      <p class="note">거래처 묶음: 퍼스트투어 = FIRST TOUR + LAND STAR TRAVEL · J&amp;J = J&amp;J Marketing(2026 B2B) + 이전 J&amp;J · 모두투어 = LT GUAM CORPORATION(E&amp;F). FCST·사유는 위 거래처 표에서 골프장을 고르고 고친 뒤 저장하면 여기와 엑셀에 같이 들어가요.</p>
     </section>
 
     <section class="card" id="sec-compare">
@@ -442,7 +457,51 @@ function renderSide(){
     for (const b of $(id).querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.v === v));
 }
 
-function render(){ renderSide(); render3m(); renderPartner(); renderCompare(); renderRefs(); }
+// 거래처별 월별 — 거래처 묶음 × (망길라오·탈로포포·합계) × 달 (실무 표 형식)
+const BOTH = ['망길라오', '탈로포포'];
+function grpVal(ym, cs, rows, f){ let s = 0, any = false; for (const c of cs) for (const r of rows) { const v = cell(ym, c, r)[f]; if (v != null) { s += v; any = true; } } return any ? s : null; }
+function grpFc(ym, cs, rows){ let s = 0, any = false; for (const c of cs) for (const r of rows) { const v = fcOne(ym, c, r); if (v != null) { s += v; any = true; } } return any ? s : null; }
+function pmNotes(g, ym){
+  const parts = [];
+  for (const c of BOTH) { const ns = [...new Set(g.rows.map(r => noteOf(key(ym, c, r))).filter(Boolean))]; if (ns.length) parts.push(`${c}: ${ns.join(', ')}`); }
+  return parts.join(' / ');
+}
+function pmAuto(g, ym){
+  const parts = BOTH.map(c => { const m = D.multipliers.find(x => x.month === ym && x.course === c && x.category === g.category); return m && (grpVal(ym, [c], g.rows, 'actRev') || 0) > 0 ? `${c} ×${m.revMult.toFixed(2)}` : null; }).filter(Boolean);
+  return parts.length ? `추천 = 온북 × ${g.category} 배수 (${parts.join(', ')})` : '';
+}
+function renderPM(){
+  const ms = D.pmMonths || [], groups = D.partnerGroups || [];
+  $('sec-pm').hidden = !ms.length;
+  if (!ms.length) return;
+  const open = ym => D.monthStatus[ym] !== '마감';
+  $('sub-pm').textContent = `매출 ${unit()} · 지난 달 = 최종 실적 · 이번 달부터 = 지금 온북 | FCST(저장값, 없으면 추천) · 노란 줄 = 합계 · 사유 = 저장한 FCST 사유(없으면 추천 근거)`;
+  let h1 = '<tr class="band"><th rowspan="2">거래처</th><th rowspan="2">골프장</th>', h2 = '<tr>';
+  for (const ym of ms) {
+    if (open(ym)) { h1 += `<th colspan="2">${ymLabel(ym)}</th>`; h2 += '<th>온북</th><th>FCST</th>'; }
+    else { h1 += `<th>${ymLabel(ym)}</th>`; h2 += '<th>실적</th>'; }
+  }
+  $('th-pm').innerHTML = h1 + '</tr>' + h2 + '</tr>';
+  const ncol = 2 + ms.reduce((n, ym) => n + (open(ym) ? 2 : 1), 0);
+  let html = '', cat = null;
+  for (const g of groups) {
+    const has = ms.some(ym => (grpVal(ym, BOTH, g.rows, 'actRev') || 0) > 0.5 || (open(ym) && (grpFc(ym, BOTH, g.rows) || 0) > 0.5));
+    if (!has) continue;
+    if (g.category !== cat) { html += `<tr class="lv1"><td colspan="${ncol}">${g.category}</td></tr>`; cat = g.category; }
+    const line = (cs, label, sub, cls) => `<tr${cls ? ` class="${cls}"` : ''}><td class="name">${label}</td><td>${sub}</td>` + ms.map(ym => open(ym)
+      ? `<td>${money(grpVal(ym, cs, g.rows, 'actRev'))}</td><td class="fcv">${money(grpFc(ym, cs, g.rows))}</td>`
+      : `<td>${money(grpVal(ym, cs, g.rows, 'actRev'))}</td>`).join('') + '</tr>';
+    html += line(['망길라오'], esc(g.name), '망길라오') + line(['탈로포포'], '', '탈로포포') + line(BOTH, '', '합계', 'pmtot');
+    html += '<tr class="pmnote"><td></td><td>사유</td>' + ms.map(ym => {
+      if (!open(ym)) return '<td></td>';
+      const n = pmNotes(g, ym);
+      return n ? `<td colspan="2">${esc(n)}</td>` : `<td colspan="2" class="auto">${esc(pmAuto(g, ym))}</td>`;
+    }).join('') + '</tr>';
+  }
+  $('t-pm').innerHTML = html;
+}
+
+function render(){ renderSide(); render3m(); renderPartner(); renderPM(); renderCompare(); renderRefs(); }
 
 // ── FCST 저장 (서버) ────────────────────────────────────────
 function changedKeys(){
@@ -592,22 +651,40 @@ function excelPatches(){
   }
   return out;
 }
+function pmPatches(){
+  const pm = D.excelMap && D.excelMap.pm, out = [];
+  if (!pm) return out;
+  for (const g of D.partnerGroups) for (const ym of D.pmMonths) {
+    if (D.monthStatus[ym] === '마감') continue;
+    for (const c of BOTH) {
+      const ref = pm.fc[`${g.name}|${c}|${ym}`];
+      if (!ref || !g.rows.some(r => { const k = key(ym, c, r); return k in saved || k in draft; })) continue;
+      const v = grpFc(ym, [c], g.rows);
+      out.push({ref, kind: 'num', val: v == null ? null : Math.round(v * 100) / 100});
+    }
+    const nref = pm.note[`${g.name}|${ym}`], n = pmNotes(g, ym);
+    if (nref && n) out.push({ref: nref, kind: 'str', val: n});
+  }
+  return out;
+}
 async function downloadExcel(btn){
   const label = btn.innerHTML; btn.disabled = true; btn.innerHTML = '엑셀 만드는 중…';
   try {
     const JSZip = await loadZip();
     const buf = await fetch(`data/guam/${encodeURIComponent(D.excel)}?t=${Date.now()}`).then(r => { if (!r.ok) throw new Error('엑셀 파일을 받지 못했어요'); return r.arrayBuffer(); });
     const zip = await JSZip.loadAsync(buf);
-    const patches = excelPatches();
-    if (patches.length) {
-      const path = await sheetPath(zip, D.excelMap.sheet);
+    const jobs = [[D.excelMap && D.excelMap.sheet, excelPatches()], [D.excelMap && D.excelMap.pm && D.excelMap.pm.sheet, pmPatches()]];
+    const patches = jobs.flatMap(j => j[1]);
+    for (const [name, ps] of jobs) {
+      if (!name || !ps.length) continue;
+      const path = await sheetPath(zip, name);
       let xml = await zip.file(path).async('string');
-      for (const p of patches) xml = setCellXml(xml, p.ref, p.kind, p.val);
+      for (const p of ps) xml = setCellXml(xml, p.ref, p.kind, p.val);
       zip.file(path, xml);
     }
     const blob = await zip.generateAsync({type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', compression: 'DEFLATE'});
     saveBlob(blob, `괌_DAILY_ON_BOOK_STATUS_${D.asOf}${patches.length ? '_FCST반영' : ''}.xlsx`);
-    $('dl-note').textContent = patches.length ? `FCST 시트에 저장한 FCST·사유 ${patches.length / 3}칸 반영` : 'DAILY ON BOOK STATUS + FCST·예약비교 시트';
+    $('dl-note').textContent = patches.length ? `저장한 FCST·사유 반영 (FCST·거래처별 월별 시트 ${patches.length}칸)` : 'DAILY ON BOOK STATUS + FCST(사유)·예약비교·거래처별 월별 시트';
   } catch (e) {
     alert('엑셀을 만들지 못했어요: ' + e.message + '\n원본 엑셀을 그대로 받습니다.');
     location.href = `data/guam/${encodeURIComponent(D.excel)}?v=${D.asOf.replace(/-/g, '')}`;
