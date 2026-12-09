@@ -81,6 +81,8 @@ details.ref[open] summary{color:var(--fg);margin-bottom:10px}
 th.dt{color:var(--fg)}
 td.gap{border-left:1px solid #4a5263}
 span.alloc{border-bottom:1px dotted var(--muted);cursor:help}
+span.alloc.ov{color:var(--blue)}
+input.fc.bud{width:90px}
 .rates{margin-top:14px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
 .rates h3{margin:0 0 8px;font-size:14px;color:var(--gold)}
 .rates h3 .muted{font-size:12px;font-weight:400}
@@ -149,6 +151,7 @@ table.pm td.fcv{color:var(--gold);font-weight:600}
       <label class="toggle">전일 대비도 보기<input type="checkbox" id="opt-d1"></label>
       <label class="toggle">객단가 (REV ÷ PAX, 원화 천원)<input type="checkbox" id="opt-adr"></label>
       <label class="toggle">0인 행 숨기기<input type="checkbox" id="opt-zero" checked></label>
+      <label class="toggle">거래처 목표 고치기<input type="checkbox" id="opt-bud"></label>
     </section>
     <nav class="side-box menu">
       <h2>메뉴</h2>
@@ -226,8 +229,9 @@ const ROW_KO = {
 };
 let D = null, saved = {}, savedMeta = {}, draft = {}, serverOK = null;
 let savedNote = {}, draftNote = {};   // FCST 사유 (서버 저장)
-let rateSaved = {}, rateDraft = {};   // 남은 성장 반영률 (구분×월, 두 골프장 공통) — 서버 키 YYYY-MM|골프장|9xx
-const S = { course:'', ym:null, base:'11', cur:'KRW', adr:false, hideZero:true, d1:false };
+let rateSaved = {}, rateDraft = {};
+let budSaved = {}, budDraft = {};     // 거래처 목표 고친 값(USD) — 서버 키 YYYY-MM|골프장|600+행   // 남은 성장 반영률 (구분×월, 두 골프장 공통) — 서버 키 YYYY-MM|골프장|9xx
+const S = { editBud:false, course:'', ym:null, base:'11', cur:'KRW', adr:false, hideZero:true, d1:false };
 const kids = {}, parentOf = {}, depth = {};
 
 // ── 숫자 표시 ───────────────────────────────────────────────
@@ -284,6 +288,23 @@ function sumField(ym, row, f){
   return any ? s : null;
 }
 const key = (ym, course, row) => `${ym}|${course}|${row}`;
+// ── 거래처 목표: 배분 목표(구분 목표 × 비중)를 고치면 나머지 거래처에 원래 비중대로 다시 나눔 ──
+const BUD_BASE = 600;
+const budOv = k => k in budDraft ? budDraft[k] : budSaved[k];      // null/undefined = 고치지 않음
+function budgetOf(ym, course, row){
+  const c = cell(ym, course, row);
+  if (c.budgetSource !== '배분') return c.budgetRev ?? null;
+  const ov = budOv(key(ym, course, row));
+  if (ov != null) return ov;
+  const p = parentOf[row], sibs = (kids[p] || []).filter(r => cell(ym, course, r).budgetSource === '배분');
+  let fixed = 0, wsum = 0;
+  for (const r of sibs) { const o = budOv(key(ym, course, r)); if (o != null) fixed += o; else wsum += cell(ym, course, r).budgetShare || 0; }
+  return wsum > 0 ? Math.max(0, (cell(ym, course, p).budgetRev || 0) - fixed) * (c.budgetShare || 0) / wsum : 0;
+}
+function budSum(ym, row){ let s = 0, any = false; for (const c of courses()) { const v = budgetOf(ym, c, row); if (v != null) { s += v; any = true; } } return any ? s : null; }
+const e_bud = k => { const [ym, c, row] = k.split('|'); return Number(row) >= BUD_BASE && Number(row) < RATE_BASE ? key(ym, c, Number(row) - BUD_BASE) : null; };
+const anyBud = () => Object.values(budSaved).some(v => v != null) || Object.values(budDraft).some(v => v != null);
+
 // ── 남은 성장 반영률: FCST 추천 = 온북 × (1 + 작년 남은 성장 × 반영률) ──
 const RATE_BASE = 900;                                   // 서버 저장용 행 번호 = 900 + 구분 행(16·21·22·40·47·58·61)
 const rateKey = (ym, cr) => `${ym}|${cr}`;
@@ -433,7 +454,7 @@ function renderPartner(){
     (st === '예약 자료 없음' ? ' · 이 달은 아직 예약 내보내기 범위 밖이라 실적·FCST가 없어요' : '') +
     (closed ? ' · 마감된 달이라 FCST = 최종 실적이에요' : editable ? ` · FCST 칸에 ${S.cur === 'KRW' ? '백만원(1,480원 환산)' : '달러'}으로 입력하고 저장하세요${S.course ? '' : ' — 전체 보기에서 넣은 값은 두 골프장에 추천 비율대로 나눠 저장'}` : '');
   $('t-partner').innerHTML = visibleRows(ym).map(m => {
-    const b = sumField(ym, m.row, 'budgetRev'), a = sumField(ym, m.row, 'actRev'), l = sumField(ym, m.row, 'lyRev'), f = fc(ym, m.row), sp = sumField(ym, m.row, 'lyOtbRev');
+    const b = budSum(ym, m.row), a = sumField(ym, m.row, 'actRev'), l = sumField(ym, m.row, 'lyRev'), f = fc(ym, m.row), sp = sumField(ym, m.row, 'lyOtbRev');
     const leaf = !(kids[m.row] && kids[m.row].length);
     let fcCell;
     if (editable && leaf && !S.course) {
@@ -453,7 +474,10 @@ function renderPartner(){
     const lyNote = (l == null && a) ? '<span class="na">신규</span>' : money(l);
     const alloc = courses().some(c => cell(ym, c, m.row).budgetSource === '배분');
     const sh = S.course ? cell(ym, S.course, m.row).budgetShare : null;
-    const budCell = alloc ? `<span class="alloc" title="구분 목표 × 비중${sh != null ? ' ' + nf0.format(sh * 100) + '%' : ''} (올해 온북 비중·전년 마감 비중 평균)">${money(b)}</span>` : money(b);
+    const ovr = courses().some(c => budOv(key(ym, c, m.row)) != null);
+    const budCell = alloc && S.editBud && serverOK !== false
+      ? `<input class="fc bud${ovr ? ' saved' : ''}" type="number" min="0" step="${S.cur === 'KRW' ? '0.1' : '1'}" inputmode="decimal" data-${S.course ? 'bk' : 'bkk'}="${S.course ? key(ym, S.course, m.row) : `${ym}|*|${m.row}`}" value="${ovr ? toInput(b) : ''}" placeholder="${toInput(b)}" aria-label="${m.ko || m.label} 목표 (${unit()})">`
+      : alloc ? `<span class="alloc${ovr ? ' ov' : ''}" title="${ovr ? '고친 목표' : `구분 목표 × 비중${sh != null ? ' ' + nf0.format(sh * 100) + '%' : ''} (올해 온북 비중·전년 마감 비중 평균)`}">${money(b)}</span>` : money(b);
     return `<tr class="${rowClass(m)}">${nameCell(m)}<td>${budCell}</td><td>${money(a)}</td><td>${ach(a,b)}</td><td>${fcCell}</td><td data-ach="${m.row}">${ach(f,b)}</td><td class="gap">${money(sp)}</td><td>${yoy(a, sp)}</td><td class="gap">${lyNote}</td><td data-yoy="${m.row}">${yoy(f,l)}</td>${noteCell(ym, m.row, editable, leaf)}</tr>`;
   }).join('');
   updateSaveState();
@@ -615,6 +639,7 @@ function changedKeys(){
   for (const k of Object.keys(draft)) if (draft[k] !== saved[k]) ks.add(k);
   for (const k of Object.keys(draftNote)) if (draftNote[k] !== (savedNote[k] || '')) ks.add(k);
   for (const k of Object.keys(rateDraft)) if (rateDraft[k] === null ? k in rateSaved : rateDraft[k] !== rateSaved[k]) ks.add('R|' + k);
+  for (const k of Object.keys(budDraft)) if (budDraft[k] === null ? k in budSaved : budDraft[k] !== budSaved[k]) ks.add('B|' + k);
   return [...ks];
 }
 function updateSaveState(){
@@ -638,10 +663,11 @@ async function loadSaved(){
   try {
     const j = await api('load_guam_fcst');
     saved = {}; savedMeta = {};
-    savedNote = {}; rateSaved = {};
+    savedNote = {}; rateSaved = {}; budSaved = {};
     for (const [k, x] of Object.entries(j.data || {})) {
       const [ym, , row] = k.split('|');
       if (Number(row) >= RATE_BASE) { rateSaved[rateKey(ym, Number(row) - RATE_BASE)] = Number(x.value) / 100; continue; }
+      if (Number(row) >= BUD_BASE) { budSaved[key(ym, k.split('|')[1], Number(row) - BUD_BASE)] = Number(x.value); continue; }
       saved[k] = Number(x.value); savedMeta[k] = x; savedNote[k] = x.note || '';
     }
     serverOK = true;
@@ -655,6 +681,16 @@ async function loadSaved(){
 $('t-partner').addEventListener('input', e => {
   const x = e.target;
   if (x.dataset.nk) { draftNote[x.dataset.nk] = x.value; updateSaveState(); return; }
+  if (x.dataset.bk || x.dataset.bkk) {
+    const v = x.value === '' ? null : Math.max(0, fromInput(x.value));
+    if (x.dataset.bk) budDraft[x.dataset.bk] = v;
+    else {
+      const [ym, , row] = x.dataset.bkk.split('|'), r = Number(row);
+      const cur = BOTH.map(c => budgetOf(ym, c, r) || 0), tot = cur[0] + cur[1];
+      BOTH.forEach((c, i) => { budDraft[key(ym, c, r)] = v === null ? null : v * (tot > 0 ? cur[i] / tot : 0.5); });
+    }
+    updateSaveState(); return;
+  }
   if (x.dataset.nkk) { const [ym, , row] = x.dataset.nkk.split('|'); for (const c of BOTH) draftNote[key(ym, c, row)] = x.value; updateSaveState(); return; }
   if (x.dataset.kk) {
     const [ym, , row] = x.dataset.kk.split('|'), r = Number(row);
@@ -676,7 +712,7 @@ $('t-partner').addEventListener('input', e => {
   render3m();
   // 같은 줄·상위 줄 목표비/전년비 갱신
   for (const td of $('t-partner').querySelectorAll('td[data-ach]')) {
-    const r = Number(td.dataset.ach); td.innerHTML = ach(fc(ym, r), sumField(ym, r, 'budgetRev'));
+    const r = Number(td.dataset.ach); td.innerHTML = ach(fc(ym, r), budSum(ym, r));
   }
   for (const td of $('t-partner').querySelectorAll('td[data-yoy]')) {
     const r = Number(td.dataset.yoy); td.innerHTML = yoy(fc(ym, r), sumField(ym, r, 'lyRev'));
@@ -688,6 +724,10 @@ $('t-partner').addEventListener('input', e => {
 });
 $('save').addEventListener('click', async () => {
   const entries = changedKeys().flatMap(k => {
+    if (k.startsWith('B|')) {
+      const bk = k.slice(2), [ym, course, row] = bk.split('|'), v = budDraft[bk];
+      return [{key: key(ym, course, BUD_BASE + Number(row)), value: v === null ? null : Math.round(v * 100) / 100, note: '거래처 목표', bud: bk}];
+    }
     if (k.startsWith('R|')) {
       const rk = k.slice(2), [ym, cr] = [rk.slice(0, 7), Number(rk.slice(8))];
       const v = rateDraft[rk];
@@ -707,9 +747,10 @@ $('save').addEventListener('click', async () => {
     await api('save_guam_fcst', {entries});
     for (const {key: k, value, note, rate} of entries) {
       if (rate) { if (value === null) delete rateSaved[rate]; else rateSaved[rate] = value / 100; continue; }
+      if (e_bud(k)) { const bk = e_bud(k); if (value === null) delete budSaved[bk]; else budSaved[bk] = value; continue; }
       if (value === null) { delete saved[k]; delete savedNote[k]; } else { saved[k] = value; savedNote[k] = note || ''; }
     }
-    draft = {}; draftNote = {}; rateDraft = {};
+    draft = {}; draftNote = {}; rateDraft = {}; budDraft = {};
     $('save-msg').textContent = `서버에 ${entries.length}건 저장했어요 · 엑셀·PPT 받기에 바로 반영돼요`;
     if ($('rate-msg')) $('rate-msg').textContent = entries.some(e => e.rate) ? '반영률 저장했어요' : '';
     render();
@@ -745,6 +786,8 @@ seg('sel-base', v => { S.base = v; render3m(); renderSide(); });
 seg('sel-cur', v => { S.cur = v; render(); });
 $('opt-adr').addEventListener('change', e => { S.adr = e.target.checked; renderCompare(); });
 $('opt-d1').addEventListener('change', e => { S.d1 = e.target.checked; renderCompare(); });
+$('opt-bud').addEventListener('change', e => { S.editBud = e.target.checked; renderPartner(); });
+$('t-partner').addEventListener('change', e => { if (e.target.dataset.bk || e.target.dataset.bkk) { render3m(); renderPartner(); } });
 $('opt-zero').addEventListener('change', e => { S.hideZero = e.target.checked; renderPartner(); renderCompare(); });
 
 // ── 엑셀·PPT 받기 (저장한 FCST·사유 반영) ───────────────────
@@ -793,6 +836,7 @@ function excelPatches(){
     for (const [course, col] of Object.entries(em.cols)) {
       const k = key(ym, course, row);
       const touched = k in saved || k in draft || k in draftNote;
+      if (col.bud && anyBud() && cell(ym, course, row).budgetSource === '배분') out.push({ref: col.bud + sheetRow, kind: 'num', val: Math.round((budgetOf(ym, course, row) || 0) * 100) / 100});
       if (!touched && !allRate) continue;
       const v = fcOne(ym, course, row);
       const edited = (k in draft && draft[k] !== null) || (k in draftNote && draftNote[k] !== (savedNote[k] || ''));
