@@ -161,8 +161,8 @@ table.pm td.fcv{color:var(--gold);font-weight:600}
       <p class="sub" id="sub-3m"></p>
       <div class="tw"><table>
         <thead>
-          <tr class="band"><th rowspan="2">이용월</th><th rowspan="2">목표</th><th colspan="2">실적 (온북)</th><th colspan="2">FCST</th><th colspan="2">전년</th></tr>
-          <tr><th>실적</th><th>목표비</th><th>FCST</th><th>목표비</th><th>전년 마감</th><th>전년비 (FCST)</th></tr>
+          <tr class="band"><th rowspan="2">이용월</th><th rowspan="2">목표</th><th colspan="2">실적 (온북)</th><th colspan="2">FCST</th><th colspan="2" id="h-3m-sp">전년 동기간</th><th colspan="2">전년 마감</th></tr>
+          <tr><th>실적</th><th>목표비</th><th>FCST</th><th>목표비</th><th>작년 같은 날 온북</th><th>동기간비 (온북)</th><th>전년 마감</th><th>전년비 (FCST)</th></tr>
         </thead>
         <tbody id="t-3m"></tbody>
       </table></div>
@@ -314,9 +314,13 @@ function fc(ym, row){
 // ── FCST 사유 ───────────────────────────────────────────────
 const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const usd = v => '$' + nf0.format(Math.round(v || 0));
+const amt = (v, cur) => (cur || S.cur) === 'KRW' ? nf1.format((v || 0) * RATE / 1e6) + '백만원' : usd(v);   // 화면 통화 그대로
+// FCST 입력칸: 원화 보기면 백만원(소수 1자리)으로 보여 주고 받음 — 서버·엑셀에는 달러로 저장
+const toInput = v => v == null || v === '' ? '' : S.cur === 'KRW' ? (Math.round(v * RATE / 1e5) / 10).toFixed(1) : String(Math.round(v));
+const fromInput = s => S.cur === 'KRW' ? Number(s) * 1e6 / RATE : Number(s);
 const noteOf = k => k in draftNote ? draftNote[k] : (savedNote[k] || '');
 // 추천값의 근거 문장 — 엑셀 '사유' 칸·화면 안내에 같이 씀
-function autoReason(ym, course, row){
+function autoReason(ym, course, row, cur){
   if (D.monthStatus[ym] === '마감') return '마감 실적';
   const c = cell(ym, course, row);
   if (c.fcstRev == null || !c.fcstCategory) return '';
@@ -324,12 +328,12 @@ function autoReason(ym, course, row){
   const mu = base && D.multipliers.find(m => m.month === ym && m.course === course && m.row === base.row);
   if (!mu) return '';
   return `추천 = 온북 × (1 + 작년 남은 성장 ${nf0.format((mu.revMult - 1) * 100)}% × 반영률 ${nf0.format(rateOf(ym, base.row) * 100)}%)` +
-    (mu.fallback ? ' · 작년 이맘때 예약이 적어 아웃바운드 배수' : ` · 작년 ${mmdd(D.asOf)} ${usd(mu.lyOtbRev)} → 마감 ${usd(mu.lyFinalRev)}`);
+    (mu.fallback ? ' · 작년 이맘때 예약이 적어 아웃바운드 배수' : ` · 작년 ${mmdd(D.asOf)} ${amt(mu.lyOtbRev, cur)} → 마감 ${amt(mu.lyFinalRev, cur)}`);
 }
 function noteCell(ym, row, editable, leaf){
   if (editable && leaf) {
     const k = key(ym, S.course, row);
-    return `<td class="note"><input class="nt${k in savedNote && !(k in draftNote) && savedNote[k] ? ' saved' : ''}" type="text" maxlength="300" data-nk="${esc(k)}" value="${esc(noteOf(k))}" placeholder="${esc(autoReason(ym, S.course, row) || '사유')}" aria-label="FCST 사유"></td>`;
+    return `<td class="note"><input class="nt${k in savedNote && !(k in draftNote) && savedNote[k] ? ' saved' : ''}" type="text" maxlength="300" data-nk="${esc(k)}" value="${esc(noteOf(k))}" placeholder="${esc(autoReason(ym, S.course, row, S.cur) || '사유')}" aria-label="FCST 사유"></td>`;
   }
   const notes = courses().map(c => [c, noteOf(key(ym, c, row))]).filter(([, n]) => n);
   if (notes.length) return `<td class="note">${notes.map(([c, n]) => (S.course ? '' : `<b>${c}</b> `) + esc(n)).join('<br>')}</td>`;
@@ -344,17 +348,19 @@ function render3m(){
   const r = Number(S.base);
   const lbl = {11:'골프장 전체', 15:'한국', 39:'일본', 13:'현지'}[r];
   $('sub-3m').textContent = `${lbl} 매출 · ${unit()} · ${S.course || '망길라오+탈로포포'} · 실적은 오늘까지 잡힌 온북(체크인+남은 예약)`;
-  let T = {b:0,a:0,f:0,l:0,bn:true,fn:true,ln:true};
+  let T = {b:0,a:0,f:0,l:0,sp:0,bn:true,fn:true,ln:true,spn:true};
+  $('h-3m-sp').textContent = `전년 동기간 (작년 ${mmdd(D.asOf)})`;
   const rows = ms.map(ym => {
-    const b = sumField(ym, r, 'budgetRev'), a = sumField(ym, r, 'actRev'), f = fc(ym, r), l = sumField(ym, r, 'lyRev');
+    const b = sumField(ym, r, 'budgetRev'), a = sumField(ym, r, 'actRev'), f = fc(ym, r), l = sumField(ym, r, 'lyRev'), sp = sumField(ym, r, 'lyOtbRev');
+    if (sp == null) T.spn = false; else T.sp += sp;
     if (b == null) T.bn = false; else T.b += b;
     if (f == null) T.fn = false; else T.f += f;
     if (l == null) T.ln = false; else T.l += l;
     T.a += a || 0;
-    return `<tr><th>${ymLabel(ym)}</th><td>${money(b)}</td><td>${money(a)}</td><td>${ach(a,b)}</td><td>${money(f)}</td><td>${ach(f,b)}</td><td>${money(l)}</td><td>${yoy(f,l)}</td></tr>`;
+    return `<tr><th>${ymLabel(ym)}</th><td>${money(b)}</td><td>${money(a)}</td><td>${ach(a,b)}</td><td>${money(f)}</td><td>${ach(f,b)}</td><td class="gap">${money(sp)}</td><td>${yoy(a,sp)}</td><td class="gap">${money(l)}</td><td>${yoy(f,l)}</td></tr>`;
   });
-  const tb = T.bn ? T.b : null, tf = T.fn ? T.f : null, tl = T.ln ? T.l : null;
-  rows.push(`<tr class="total"><th>3개월 합계</th><td>${money(tb)}</td><td>${money(T.a)}</td><td>${ach(T.a,tb)}</td><td>${money(tf)}</td><td>${ach(tf,tb)}</td><td>${money(tl)}</td><td>${yoy(tf,tl)}</td></tr>`);
+  const tb = T.bn ? T.b : null, tf = T.fn ? T.f : null, tl = T.ln ? T.l : null, tsp = T.spn ? T.sp : null;
+  rows.push(`<tr class="total"><th>3개월 합계</th><td>${money(tb)}</td><td>${money(T.a)}</td><td>${ach(T.a,tb)}</td><td>${money(tf)}</td><td>${ach(tf,tb)}</td><td class="gap">${money(tsp)}</td><td>${yoy(T.a,tsp)}</td><td class="gap">${money(tl)}</td><td>${yoy(tf,tl)}</td></tr>`);
   $('t-3m').innerHTML = rows.join('');
   renderHowto();
 }
@@ -401,7 +407,7 @@ function renderPartner(){
   const lySrc = (cell(ym, courses()[0], 11).lySource || '') === '엑셀 양식' ? '전년 = 엑셀 양식' : '전년 = 예약 이력 실적(취소 제외)';
   $('sub-partner').textContent = `${S.course || '망길라오+탈로포포'} · 매출 ${unit()} · ${budSrc} · ${lySrc}` +
     (st === '예약 자료 없음' ? ' · 이 달은 아직 예약 내보내기 범위 밖이라 실적·FCST가 없어요' : '') +
-    (closed ? ' · 마감된 달이라 FCST = 최종 실적이에요' : editable ? ' · FCST 칸에 달러로 입력하고 저장하세요' : st !== '예약 자료 없음' && !S.course ? ' · FCST 입력은 골프장을 하나 고르면 열려요' : '');
+    (closed ? ' · 마감된 달이라 FCST = 최종 실적이에요' : editable ? ` · FCST 칸에 ${S.cur === 'KRW' ? '백만원(1,480원 환산)' : '달러'}으로 입력하고 저장하세요` : st !== '예약 자료 없음' && !S.course ? ' · FCST 입력은 골프장을 하나 고르면 열려요' : '');
   $('t-partner').innerHTML = visibleRows(ym).map(m => {
     const b = sumField(ym, m.row, 'budgetRev'), a = sumField(ym, m.row, 'actRev'), l = sumField(ym, m.row, 'lyRev'), f = fc(ym, m.row);
     const leaf = !(kids[m.row] && kids[m.row].length);
@@ -409,7 +415,7 @@ function renderPartner(){
     if (editable && leaf) {
       const k = key(ym, S.course, m.row), sug = sugRev(ym, S.course, m.row);
       const v = k in draft ? draft[k] : (k in saved ? saved[k] : '');
-      fcCell = `<input class="fc${k in saved && !(k in draft) ? ' saved' : ''}" type="number" min="0" step="1" inputmode="numeric" data-k="${k}" value="${v === '' ? '' : Math.round(v)}" placeholder="${sug == null ? '' : Math.round(sug)}" aria-label="${ROW_KO[m.label] || m.label} FCST"><span class="sug">추천 ${sug == null ? '—' : '$' + nf0.format(Math.round(sug))}</span>`;
+      fcCell = `<input class="fc${k in saved && !(k in draft) ? ' saved' : ''}" type="number" min="0" step="${S.cur === 'KRW' ? '0.1' : '1'}" inputmode="decimal" data-k="${k}" value="${v === '' || v == null ? '' : toInput(v)}" placeholder="${sug == null ? '' : toInput(sug)}" aria-label="${ROW_KO[m.label] || m.label} FCST (${unit()})"><span class="sug">추천 ${sug == null ? '—' : amt(sug)}</span>`;
     } else {
       fcCell = money(f);
     }
@@ -611,7 +617,7 @@ $('t-partner').addEventListener('input', e => {
   if (x.dataset.nk) { draftNote[x.dataset.nk] = x.value; updateSaveState(); return; }
   if (!x.dataset.k) return;
   if (x.value === '') { if (x.dataset.k in saved) draft[x.dataset.k] = null; else delete draft[x.dataset.k]; }   // 비우면 추천으로 되돌림
-  else draft[x.dataset.k] = Math.max(0, Number(x.value));
+  else draft[x.dataset.k] = Math.max(0, fromInput(x.value));
   const ym = S.ym; const row = Number(x.dataset.k.split('|')[2]);
   render3m();
   // 같은 줄·상위 줄 목표비/전년비 갱신
@@ -738,7 +744,7 @@ function excelPatches(){
       const edited = (k in draft && draft[k] !== null) || (k in draftNote && draftNote[k] !== (savedNote[k] || ''));
       const reverted = k in draft && draft[k] === null;
       const src = reverted ? '추천' : edited ? '수정(저장 전)' : '저장';
-      const note = reverted ? autoReason(ym, course, row) : (noteOf(k) || (src === '추천' ? autoReason(ym, course, row) : '직접 입력 (사유 없음)'));
+      const note = reverted ? autoReason(ym, course, row, 'USD') : (noteOf(k) || (src === '추천' ? autoReason(ym, course, row, 'USD') : '직접 입력 (사유 없음)'));
       out.push({ref: col.fcst + sheetRow, kind: 'num', val: v == null ? null : Math.round(v * 100) / 100});
       out.push({ref: col.src + sheetRow, kind: 'str', val: src});
       if (col.note) out.push({ref: col.note + sheetRow, kind: 'str', val: note});
