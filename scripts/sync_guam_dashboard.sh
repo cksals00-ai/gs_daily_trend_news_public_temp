@@ -1,7 +1,7 @@
 #!/bin/bash
 # 괌 골프 온북·FCST — 매일 데이터·엑셀 갱신 + 배포 (launchd com.sono.guam-dashboard-sync, 10:40·13:10 재시도)
 #   원천: ~/Documents/SONO_GUAM_DB/05_analysis/daily_partner/<가장 최근 날짜>/ (예약 내보내기 3개 + 예약 이력 DB)
-#   산출: docs/data/guam/guam_golf.json · guam_golf_daily.json(일별 추이) · 괌_DAILY_ON_BOOK_STATUS.xlsx (화면 = 엑셀 같은 수식)
+#   산출: docs/data/guam/guam_golf.json · guam_golf_daily.json(일별 추이) · guam_jj_split.json(J&J 구조 변경 성과) · 괌_DAILY_ON_BOOK_STATUS.xlsx (화면 = 엑셀 같은 수식)
 #   환율은 1,480원 고정(화면·PPT 동일) — 하나은행 환율 자동 반영은 2026-12-09 사용자 요청으로 뺐다.
 #   바뀐 게 있을 때만 그 두 파일을 커밋·푸시한다. [skip ci] 를 붙이지 않는다 → 푸시 즉시 배포.
 set -u
@@ -12,10 +12,12 @@ LOG_FILE="$PROJECT_ROOT/logs/guam_sync.log"
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG_FILE"; }
 PY="${GUAM_SYNC_PYTHON:-/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12}"
 [ -x "$PY" ] || PY="$(command -v python3.12 || command -v python3)"
-FILES=(docs/data/guam/guam_golf.json docs/data/guam/guam_golf_daily.json "docs/data/guam/괌_DAILY_ON_BOOK_STATUS.xlsx")
+FILES=(docs/data/guam/guam_golf.json docs/data/guam/guam_golf_daily.json docs/data/guam/guam_jj_split.json "docs/data/guam/괌_DAILY_ON_BOOK_STATUS.xlsx")
 
 log "=== 괌 온북 갱신 시작 ==="
 if ! "$PY" scripts/build_guam_golf.py >> "$LOG_FILE" 2>&1; then log "❌ 데이터 생성 실패 — 사이트는 이전 자료 유지"; exit 1; fi
+# J&J 구조 변경 성과(guam-golf-jj.html) — 실패해도 온북·FCST 배포는 계속
+"$PY" scripts/build_guam_jj_split.py >> "$LOG_FILE" 2>&1 || log "⚠️ J&J 구조 변경 성과 데이터 생성 실패 — 그 화면만 이전 자료"
 ASOF="$("$PY" -c "import json;print(json.load(open('docs/data/guam/guam_golf.json'))['asOf'])" 2>/dev/null)"
 
 GSN_GIT_OUT="$LOG_FILE"
