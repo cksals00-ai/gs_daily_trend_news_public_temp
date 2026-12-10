@@ -137,6 +137,7 @@ table.pm td.fcv{color:var(--gold);font-weight:600}
         <button type="button" data-v="39" aria-pressed="false">일본</button>
         <button type="button" data-v="13" aria-pressed="false">현지</button>
       </div>
+      <small>여러 개 고르면 합쳐서 봐요 (예: 한국+일본) · 전체는 단독</small>
     </section>
     <section class="side-box">
       <h2>통화</h2>
@@ -157,6 +158,7 @@ table.pm td.fcv{color:var(--gold);font-weight:600}
       <h2>메뉴</h2>
       <a class="on" href="guam-golf.html">온북·FCST</a>
       <a id="menu-trend" href="guam-golf-trend.html">예약 추이 (매일·1주)</a>
+      <a href="guam-golf-pace.html">주별 예약 추이 · 리드타임</a>
       <a href="guam-golf-jj.html">J&amp;J 구조 변경 성과</a>
     </nav>
   </aside>
@@ -232,7 +234,7 @@ let D = null, saved = {}, savedMeta = {}, draft = {}, serverOK = null;
 let savedNote = {}, draftNote = {};   // FCST 사유 (서버 저장)
 let rateSaved = {}, rateDraft = {};
 let budSaved = {}, budDraft = {};     // 거래처 목표 고친 값(USD) — 서버 키 YYYY-MM|골프장|600+행   // 남은 성장 반영률 (구분×월, 두 골프장 공통) — 서버 키 YYYY-MM|골프장|9xx
-const S = { editBud:false, course:'', ym:null, base:'11', cur:'KRW', adr:false, hideZero:true, d1:false };
+const S = { editBud:false, course:'', ym:null, bases:['11'], cur:'KRW', adr:false, hideZero:true, d1:false };   // bases: 3개월 전망 기준(여러 개 = 합)
 const kids = {}, parentOf = {}, depth = {};
 
 // ── 숫자 표시 ───────────────────────────────────────────────
@@ -376,13 +378,15 @@ function render3m(){
   const start = D.months.find(m => m >= D.asOf.slice(0, 7)) || D.months[0];
   const i0 = D.months.indexOf(start);
   const ms = D.months.slice(i0, i0 + 3);
-  const r = Number(S.base);
-  const lbl = {11:'골프장 전체', 15:'한국', 39:'일본', 13:'현지'}[r];
+  const rs = S.bases.map(Number);
+  const lbl = rs.map(r => ({11:'골프장 전체', 15:'한국', 39:'일본', 13:'현지'})[r]).join(' + ');
+  const sumR = (ym, get) => { let s = 0; for (const r of rs) { const v = get(ym, r); if (v == null) return null; s += v; } return s; };   // 고른 구분 합 — 하나라도 없으면 빈칸
   $('sub-3m').textContent = `${lbl} 매출 · ${unit()} · ${S.course || '망길라오+탈로포포'} · 실적은 오늘까지 잡힌 온북(체크인+남은 예약)`;
   let T = {b:0,a:0,f:0,l:0,sp:0,bn:true,fn:true,ln:true,spn:true};
   $('h-3m-sp').textContent = `전년 동기간 (작년 ${mmdd(D.asOf)})`;
   const rows = ms.map(ym => {
-    const b = sumField(ym, r, 'budgetRev'), a = sumField(ym, r, 'actRev'), f = fc(ym, r), l = sumField(ym, r, 'lyRev'), sp = sumField(ym, r, 'lyOtbRev');
+    const b = sumR(ym, (y, r) => sumField(y, r, 'budgetRev')), a = sumR(ym, (y, r) => sumField(y, r, 'actRev')), f = sumR(ym, fc),
+          l = sumR(ym, (y, r) => sumField(y, r, 'lyRev')), sp = sumR(ym, (y, r) => sumField(y, r, 'lyOtbRev'));
     if (sp == null) T.spn = false; else T.sp += sp;
     if (b == null) T.bn = false; else T.b += b;
     if (f == null) T.fn = false; else T.f += f;
@@ -549,8 +553,9 @@ function renderSide(){
     const ok = D.months.includes(ym);
     return `<button type="button" data-v="${ym}" aria-pressed="${ym === S.ym}" ${ok ? '' : 'disabled'} title="${ok ? (D.monthStatus[ym] || '') : '자료 범위 밖'}">${i + 1}월</button>`;
   }).join('');
-  for (const [id, v] of [['sel-course', S.course], ['sel-base', S.base], ['sel-cur', S.cur]])
+  for (const [id, v] of [['sel-course', S.course], ['sel-cur', S.cur]])
     for (const b of $(id).querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.v === v));
+  for (const b of $('sel-base').querySelectorAll('button')) b.setAttribute('aria-pressed', String(S.bases.includes(b.dataset.v)));
 }
 
 // 남은 성장 반영률 표 — 3개월 전망 달 × 구분
@@ -783,7 +788,13 @@ function seg(id, fn){ $(id).addEventListener('click', e => { const b = e.target.
 seg('sel-course', v => { if (changedKeys().length && !confirm('저장하지 않은 FCST가 있어요. 골프장을 바꾸면 입력값은 유지되지만 화면에서 사라져요. 계속할까요?')) return; S.course = v; render(); });
 seg('sel-year', v => { const m = D.months.filter(x => x.startsWith(v)); if (m.length) { S.ym = m.includes(v + S.ym.slice(4)) ? v + S.ym.slice(4) : m[0]; render(); } });
 seg('sel-month', v => { S.ym = v; render(); });
-seg('sel-base', v => { S.base = v; render3m(); renderSide(); });
+seg('sel-base', v => {   // 한국·일본·현지는 켜고 끄기(여러 개 = 합), 전체는 단독
+  let b = new Set(S.bases);
+  if (v === '11') b = new Set(['11']);
+  else { b.delete('11'); if (b.has(v)) b.delete(v); else b.add(v); if (!b.size) b.add('11'); }
+  S.bases = ['11', '15', '39', '13'].filter(x => b.has(x));
+  render3m(); renderSide();
+});
 seg('sel-cur', v => { S.cur = v; render(); });
 $('opt-adr').addEventListener('change', e => { S.adr = e.target.checked; renderCompare(); });
 $('opt-d1').addEventListener('change', e => { S.d1 = e.target.checked; renderCompare(); });

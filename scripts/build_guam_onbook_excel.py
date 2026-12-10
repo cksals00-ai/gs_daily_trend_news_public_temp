@@ -337,8 +337,15 @@ def classify_channel(r, listed_clients):
         return 'JP GROUP'
     if gl in ('sono member', 'member'):
         return None
+    # 동료 엑셀 수기 패턴(9/11·12/08본 Channel 칸 대조): 상품명에 RESIDENT·LOCAL(괌 거주자 요금 등)이면
+    # 국적·목록 밖 여행사·군인보다 먼저 현지 — 그룹 LOCAL·SPONICHI·소노 회원·목록 거래처는 위에서 이미 정해짐
+    local_prod = 'RESIDENT' in prod or 'LOCAL' in prod
     if gl in ('tour agent', 'b2b agent') or agency:
-        return None if name.lower() in listed_clients else 'Other'
+        if name.lower() in listed_clients:
+            return None
+        return 'LOCAL' if local_prod else 'Other'
+    if local_prod:
+        return 'LOCAL'
     if 'MILITARY' in prod:
         return 'MILITARY'
     if nat == 'KR':   # 엑셀: 국적 KR/JP 는 상품명(US Citizen·Platform Guest 등)보다 우선

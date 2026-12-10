@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta name="auth-required" content="executive">
+<script src="./js/auth.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>괌 골프 주별 예약 추이 · 리드타임 | GS</title>
+<style>
+:root{color-scheme:dark;--bg:#16191f;--panel:#1f232b;--panel2:#262b35;--line:#363d4a;--fg:#f3f4f6;--muted:#a3abb9;--gold:#e6b970;--up:#4fd1a1;--down:#ff8b7e;--blue:#7cb4ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",system-ui,sans-serif}
+a{color:var(--gold)}
+header.top{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:12px 24px;background:#11141a;border-bottom:1px solid var(--line)}
+header.top h1{margin:0;font-size:20px;letter-spacing:-.02em}
+header.top .back{color:var(--muted);text-decoration:none;font-size:13px}
+header.top .stamp{color:var(--muted);font-size:12.5px;margin-left:auto}
+.layout{display:grid;grid-template-columns:250px minmax(0,1fr);gap:20px;padding:20px 24px 80px;max-width:1500px;margin:0 auto}
+aside.side{display:flex;flex-direction:column;gap:14px;position:sticky;top:12px;align-self:start}
+.side-box{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
+.side-box h2{margin:0 0 8px;font-size:12px;color:var(--muted);font-weight:600;letter-spacing:.02em}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg button{flex:1 1 auto;min-width:0;background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:7px;padding:7px 9px;font:inherit;font-size:13px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--gold);color:#1b1306;border-color:var(--gold);font-weight:700}
+.seg button small{display:block;font-size:10.5px;color:inherit;opacity:.85}
+.side-box small{display:block;color:var(--muted);font-size:11.5px;margin-top:6px}
+select{width:100%;background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:7px;padding:7px 8px;font:inherit;font-size:13px}
+.menu a{display:block;padding:7px 9px;border-radius:7px;color:var(--fg);text-decoration:none;font-size:13.5px}
+.menu a.on{background:var(--panel2);color:var(--gold);font-weight:700}
+main{min-width:0;display:flex;flex-direction:column;gap:22px}
+section.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+.card h2{margin:0 0 4px;font-size:17px}
+.card .sub{color:var(--muted);font-size:12.5px;margin:0 0 12px}
+.tw{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:7px 9px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+thead th{color:var(--muted);font-weight:600;font-size:12.5px;background:var(--panel2);position:sticky;top:0}
+thead tr.band th{text-align:center;border-bottom:1px solid #4a5263}
+th:first-child,td:first-child{text-align:left}
+th.now,td.now{background:#2e2712}
+tr.lv0 td{background:#2e2712;font-weight:700}
+tr.lv1 td{background:#182a40;font-weight:700}
+tr.sel td{background:#182a40}
+.gap{border-left:2px solid #4a5263}
+.up{color:var(--up)}.down{color:var(--down)}.na{color:#6b7280}
+.bar{display:inline-block;height:9px;border-radius:2px;background:var(--gold);vertical-align:middle;margin-left:6px}
+.bar.ly{background:#8b93a3}
+.insight{margin:10px 0 0;font-size:13.5px}
+.insight b{color:var(--gold)}
+#chart{width:100%;height:auto;display:block;margin-top:14px}
+ul.rules{margin:4px 0 0;padding-left:18px;font-size:13px}
+ul.rules li{margin:2px 0}
+@media(max-width:900px){.layout{grid-template-columns:1fr;padding:12px}aside.side{position:static}header.top .stamp{margin-left:0}}
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="back" href="guam-golf.html">← 괌 골프 온북·FCST</a>
+  <h1>괌 골프 주별 예약 추이 · 리드타임</h1>
+  <span class="stamp" id="stamp">불러오는 중…</span>
+</header>
+<div class="layout">
+  <aside class="side">
+    <section class="side-box">
+      <h2>골프장</h2>
+      <div class="seg" id="sel-course">
+        <button type="button" data-v="" aria-pressed="true">전체</button>
+        <button type="button" data-v="망길라오" aria-pressed="false">망길라오</button>
+        <button type="button" data-v="탈로포포" aria-pressed="false">탈로포포</button>
+      </div>
+    </section>
+    <section class="side-box">
+      <h2>이용월</h2>
+      <div class="seg" id="sel-month"></div>
+    </section>
+    <section class="side-box">
+      <h2>구분 · 거래처</h2>
+      <select id="sel-row" aria-label="구분 · 거래처"></select>
+    </section>
+    <section class="side-box">
+      <h2>숫자</h2>
+      <div class="seg" id="sel-metric">
+        <button type="button" data-v="pax" aria-pressed="true">인원 (PAX)</button>
+        <button type="button" data-v="rev" aria-pressed="false">매출 (REV)</button>
+      </div>
+      <div class="seg" id="sel-cur" style="margin-top:8px">
+        <button type="button" data-v="KRW" aria-pressed="true">원화</button>
+        <button type="button" data-v="USD" aria-pressed="false">달러</button>
+      </div>
+      <small>원화 = 1 USD 1,480원 고정 · 백만원</small>
+    </section>
+    <nav class="side-box menu">
+      <h2>메뉴</h2>
+      <a href="guam-golf.html">온북·FCST</a>
+      <a href="guam-golf-trend.html">예약 추이 (매일·1주)</a>
+      <a class="on" href="guam-golf-pace.html">주별 예약 추이 · 리드타임</a>
+      <a href="guam-golf-jj.html">J&amp;J 구조 변경 성과</a>
+    </nav>
+  </aside>
+
+  <main>
+    <section class="card">
+      <h2 id="h-sum">이용월별 요약</h2>
+      <p class="sub" id="sub-sum"></p>
+      <div class="tw"><table>
+        <thead id="th-sum"></thead>
+        <tbody id="t-sum"></tbody>
+      </table></div>
+    </section>
+
+    <section class="card">
+      <h2 id="h-pace"></h2>
+      <p class="sub" id="sub-pace"></p>
+      <div class="tw"><table>
+        <thead id="th-pace"></thead>
+        <tbody id="t-pace"></tbody>
+      </table></div>
+      <svg id="chart" viewBox="0 0 960 320" role="img" aria-label="주별 온북 누적 그래프"></svg>
+    </section>
+
+    <section class="card">
+      <h2 id="h-lead"></h2>
+      <p class="sub" id="sub-lead"></p>
+      <div class="tw"><table>
+        <thead id="th-lead"></thead>
+        <tbody id="t-lead"></tbody>
+      </table></div>
+      <p class="insight" id="lead-insight"></p>
+    </section>
+
+    <section class="card">
+      <h2>계산 방법</h2>
+      <ul class="rules" id="rules"></ul>
+    </section>
+  </main>
+</div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const RATE = 1480;
+let P = null;
+const S = { course:'', ym:null, row:11, metric:'pax', cur:'KRW' };
+const nf0 = new Intl.NumberFormat('ko-KR', {maximumFractionDigits:0});
+const nf1 = new Intl.NumberFormat('ko-KR', {minimumFractionDigits:1, maximumFractionDigits:1});
+const NA = '<span class="na">—</span>';
+const ymLabel = ym => `${ym.slice(2,4)}년 ${Number(ym.slice(5))}월`;
+const md = iso => `${Number(iso.slice(5,7))}/${Number(iso.slice(8,10))}`;
+const courses = () => S.course ? [S.course] : ['망길라오', '탈로포포'];
+const where = () => S.course || '망길라오+탈로포포';
+const K = () => S.metric === 'rev' ? 1 : 0;
+const unit = () => S.metric === 'rev' ? (S.cur === 'KRW' ? '매출 백만원' : '매출 USD') : '인원';
+const isPast = ym => ym < P.curMonth;
+function val(v){
+  if (v == null) return NA;
+  if (S.metric !== 'rev') return nf0.format(Math.round(v));
+  return S.cur === 'KRW' ? nf1.format(v * RATE / 1e6) : '$' + nf0.format(Math.round(v));
+}
+function delta(v){
+  if (v == null) return NA;
+  const r = S.metric === 'rev' ? v : Math.round(v);
+  if (Math.abs(r) < 0.5) return '0';
+  const a = Math.abs(v), body = S.metric !== 'rev' ? nf0.format(Math.round(a)) : S.cur === 'KRW' ? nf1.format(a * RATE / 1e6) : '$' + nf0.format(Math.round(a));
+  return `<span class="${v > 0 ? 'up' : 'down'}">${v > 0 ? '▲' : '▼'}${body}</span>`;
+}
+function growth(a, b){
+  if (a == null || !b) return NA;
+  const p = (a / b - 1) * 100;
+  if (Math.abs(p) < 0.5) return '0%';
+  return `<span class="${p > 0 ? 'up' : 'down'}">${p > 0 ? '▲' : '▼'}${nf0.format(Math.abs(p))}%</span>`;
+}
+const pct = (a, b) => a == null || !b ? NA : nf0.format(a / b * 100) + '%';
+
+// ── 데이터 ─────────────────────────────────────────────────
+const R = {};   // 'ym|course|row' → 기록
+const rec = (ym, c, r) => R[`${ym}|${c}|${r}`];
+function series(ym, side){                       // 주별 값 (선택 골프장 합) — 앞으로의 주는 null
+  const n = P.points[ym].length, out = new Array(n).fill(0);
+  for (let i = 0; i < n; i++) {
+    let s = 0, isNull = false;
+    for (const c of courses()) {
+      const x = rec(ym, c, S.row);
+      const v = x ? x[side][i] : [0, 0];
+      if (v == null) { isNull = true; break; }
+      s += v[K()];
+    }
+    out[i] = isNull ? null : s;
+  }
+  return out;
+}
+function final(ym, key){
+  let s = 0, any = false;
+  for (const c of courses()) { const x = rec(ym, c, S.row); if (x && x[key]) { s += x[key][K()]; any = true; } }
+  return any ? s : (key === 'lyFinal' ? 0 : null);
+}
+function lead(ym, side){                        // 리드타임 구간별 (선택 골프장 합)
+  const o = { v:new Array(P.buckets.length).fill(0), days:0, n:0, any:false };
+  for (const c of courses()) {
+    const x = rec(ym, c, S.row), L = x && x.lead && x.lead[side];
+    if (!L) continue;
+    o.any = true;
+    const arr = S.metric === 'rev' ? L.rev : L.pax;
+    arr.forEach((v, i) => { o.v[i] += v; });
+    o.days += L.days; o.n += L.n;
+  }
+  o.sum = o.v.reduce((a, b) => a + b, 0);
+  o.avg = o.n ? o.days / o.n : null;
+  return o;
+}
+const nowIdx = ym => P.points[ym].findIndex(p => p.state === 'now');
+
+// ── 이용월별 요약 ───────────────────────────────────────────
+function renderSum(){
+  const rn = rowName(S.row);
+  $('h-sum').textContent = `이용월별 요약 · ${rn}`;
+  $('sub-sum').textContent = `${where()} · ${unit()} · 마감한 달 = 최종끼리 · 예약 중인 달 = 오늘 온북 vs 작년 같은 날 온북 · 확보율 = 작년 마감 대비 · 리드타임 = 예약~이용 일수`;
+  $('th-sum').innerHTML = `<tr class="band"><th rowspan="2">이용월</th><th rowspan="2">기준</th><th class="gap" colspan="3">${unit()}</th><th class="gap" rowspan="2">작년 마감</th><th class="gap" colspan="2">작년 마감 대비 확보율</th><th class="gap" colspan="2">평균 리드타임</th><th class="gap" colspan="2">7일 이내 예약 비중</th></tr>
+    <tr><th class="gap">올해</th><th>작년 (같은 날)</th><th>전년비</th><th class="gap">올해</th><th>작년 같은 날</th><th class="gap">올해</th><th>작년</th><th class="gap">올해</th><th>작년</th></tr>`;
+  $('t-sum').innerHTML = P.months.map(ym => {
+    const past = isPast(ym), i = past ? P.points[ym].length - 1 : nowIdx(ym);
+    const ty = past ? final(ym, 'tyFinal') : (i >= 0 ? series(ym, 'ty')[i] : null);
+    const ly = past ? final(ym, 'lyFinal') : (i >= 0 ? series(ym, 'ly')[i] : null);
+    const lf = final(ym, 'lyFinal');
+    const lt = lead(ym, 'ty'), ll = lead(ym, 'ly');
+    const day = x => x == null ? NA : nf0.format(x) + '일';
+    const basis = past ? '마감' : i >= 0 ? `온북 (작년 ${md(P.points[ym][i].lyAt)})` : '온북';
+    return `<tr class="${ym === S.ym ? 'sel' : ''}"><td>${ymLabel(ym)}</td><td>${basis}</td>` +
+      `<td class="gap">${val(ty)}</td><td>${val(ly)}</td><td>${growth(ty, ly)}</td><td class="gap">${val(lf)}</td>` +
+      `<td class="gap">${past ? '' : pct(ty, lf)}</td><td>${past ? '' : pct(ly, lf)}</td>` +
+      `<td class="gap">${day(lt.avg)}</td><td>${day(ll.avg)}</td>` +
+      `<td class="gap">${lt.sum ? pct(lt.v[0], lt.sum) : NA}</td><td>${ll.sum ? pct(ll.v[0], ll.sum) : NA}</td></tr>`;
+  }).join('');
+}
+
+// ── 주별 온북 누적 (표 + 그래프) ────────────────────────────
+function renderPace(){
+  const ym = S.ym, pts = P.points[ym], past = isPast(ym);
+  const ty = series(ym, 'ty'), ly = series(ym, 'ly'), lf = final(ym, 'lyFinal');
+  const ni = nowIdx(ym);
+  $('h-pace').textContent = `${ymLabel(ym)} 이용 · 주별 온북 누적 · ${rowName(S.row)}`;
+  $('sub-pace').textContent = `${where()} · ${unit()} · 각 주 마지막 날 하루 끝 온북 (1주=1~7일 · 2주=8~14일 · 3주=15~21일 · 4주=22일~말일) · 작년 = 같은 날짜의 작년 온북` +
+    (ni >= 0 ? ` · 이번 주는 오늘(${md(P.asOf)})까지, 작년도 같은 날(${md(pts[ni].lyAt)})` : '') + (past ? ' · 마감한 달' : '');
+  $('th-pace').innerHTML = '<tr><th>구분</th>' + pts.map((p, i) => `<th class="${i === ni ? 'now' : ''}">${p.label}${i === ni ? `<br>(${md(P.asOf)})` : ''}</th>`).join('') + '<th class="gap">작년 마감</th></tr>';
+  const cells = (arr, f) => arr.map((v, i) => `<td class="${i === ni ? 'now' : ''}">${f(v, i)}</td>`).join('');
+  const dif = arr => arr.map((v, i) => i === 0 || v == null || arr[i - 1] == null ? null : v - arr[i - 1]);
+  const dty = dif(ty), dly = dif(ly);
+  $('t-pace').innerHTML = [
+    `<tr class="lv0"><td>올해 온북</td>${cells(ty, v => val(v))}<td class="gap"></td></tr>`,
+    `<tr><td>작년 같은 날 온북</td>${cells(ly, v => val(v))}<td class="gap">${val(lf)}</td></tr>`,
+    `<tr><td>전년비</td>${cells(ty, (v, i) => v == null ? NA : growth(v, ly[i]))}<td class="gap"></td></tr>`,
+    `<tr><td>올해 그 주 순증</td>${cells(dty, (v, i) => i === 0 ? '' : delta(v))}<td class="gap"></td></tr>`,
+    `<tr><td>작년 그 주 순증</td>${cells(dly, (v, i) => i === 0 ? '' : delta(v))}<td class="gap"></td></tr>`,
+    `<tr class="lv1"><td>올해 확보율 (작년 마감 대비)</td>${cells(ty, v => v == null ? NA : pct(v, lf))}<td class="gap"></td></tr>`,
+    `<tr><td>작년 확보율 (작년 마감 대비)</td>${cells(ly, v => pct(v, lf))}<td class="gap">${lf ? '100%' : NA}</td></tr>`,
+  ].join('');
+  drawChart(pts, ty, ly, lf, ni);
+}
+function drawChart(pts, ty, ly, lf, ni){
+  const W = 960, H = 320, m = {l:70, r:24, t:34, b:46};
+  const vals = [...ty, ...ly, lf].filter(v => v != null);
+  const max = Math.max(1, ...vals) * 1.08;
+  const x = i => m.l + (W - m.l - m.r) * (pts.length === 1 ? 0.5 : i / (pts.length - 1));
+  const y = v => H - m.b - (H - m.t - m.b) * (v / max);
+  const fmt = v => S.metric !== 'rev' ? nf0.format(Math.round(v)) : S.cur === 'KRW' ? nf1.format(v * RATE / 1e6) : '$' + nf0.format(Math.round(v));
+  let g = '';
+  for (let k = 0; k <= 4; k++) {
+    const v = max / 1.08 * k / 4, yy = y(v);
+    g += `<line x1="${m.l}" x2="${W - m.r}" y1="${yy}" y2="${yy}" stroke="#363d4a"/><text x="${m.l - 8}" y="${yy + 4}" text-anchor="end" font-size="11" fill="#a3abb9">${fmt(v)}</text>`;
+  }
+  pts.forEach((p, i) => { g += `<text x="${x(i)}" y="${H - m.b + 18}" text-anchor="middle" font-size="11" fill="${i === ni ? '#e6b970' : '#a3abb9'}">${p.label}</text>`; });
+  if (ni >= 0) g += `<line x1="${x(ni)}" x2="${x(ni)}" y1="${m.t}" y2="${H - m.b}" stroke="#e6b970" stroke-dasharray="3 4" opacity=".6"/><text x="${x(ni)}" y="${m.t - 8}" text-anchor="middle" font-size="11" fill="#e6b970">오늘 ${md(P.asOf)}</text>`;
+  if (lf) g += `<line x1="${m.l}" x2="${W - m.r}" y1="${y(lf)}" y2="${y(lf)}" stroke="#7cb4ff" stroke-dasharray="2 5"/><text x="${W - m.r}" y="${y(lf) - 6}" text-anchor="end" font-size="11" fill="#7cb4ff">작년 마감 ${fmt(lf)}</text>`;
+  const path = arr => arr.map((v, i) => v == null ? null : `${x(i)},${y(v)}`).filter(Boolean).join(' ');
+  g += `<polyline points="${path(ly)}" fill="none" stroke="#a3abb9" stroke-width="2" stroke-dasharray="6 4"/>`;
+  g += `<polyline points="${path(ty)}" fill="none" stroke="#e6b970" stroke-width="3"/>`;
+  ly.forEach((v, i) => { if (v != null) g += `<circle cx="${x(i)}" cy="${y(v)}" r="3" fill="#a3abb9"><title>작년 ${pts[i].label}: ${fmt(v)}</title></circle>`; });
+  ty.forEach((v, i) => { if (v != null) g += `<circle cx="${x(i)}" cy="${y(v)}" r="4" fill="#e6b970"><title>올해 ${pts[i].label}: ${fmt(v)}</title></circle>`; });
+  const last = ty.reduce((a, v, i) => v == null ? a : i, -1);
+  if (last >= 0) g += `<text x="${x(last)}" y="${y(ty[last]) - 10}" text-anchor="middle" font-size="12" font-weight="700" fill="#e6b970">${fmt(ty[last])}</text>`;
+  g += `<g font-size="12"><line x1="${m.l}" x2="${m.l + 22}" y1="14" y2="14" stroke="#e6b970" stroke-width="3"/><text x="${m.l + 28}" y="18" fill="#f3f4f6">올해 온북</text>` +
+       `<line x1="${m.l + 110}" x2="${m.l + 132}" y1="14" y2="14" stroke="#a3abb9" stroke-width="2" stroke-dasharray="6 4"/><text x="${m.l + 138}" y="18" fill="#f3f4f6">작년 같은 날</text>` +
+       `<line x1="${m.l + 236}" x2="${m.l + 258}" y1="14" y2="14" stroke="#7cb4ff" stroke-dasharray="2 5"/><text x="${m.l + 264}" y="18" fill="#f3f4f6">작년 마감</text></g>`;
+  $('chart').innerHTML = g;
+}
+
+// ── 리드타임 ─────────────────────────────────────────────────
+function renderLead(){
+  const ym = S.ym, past = isPast(ym);
+  const t = lead(ym, 'ty'), l = lead(ym, 'ly'), f = past ? null : lead(ym, 'lyf');
+  $('h-lead').textContent = `${ymLabel(ym)} 이용 · 리드타임 (예약한 날 → 이용일까지) · ${rowName(S.row)}`;
+  $('sub-lead').textContent = `${where()} · ${unit()} · ` + (past ? '올해 최종 vs 작년 최종' : `올해 ${md(P.asOf)} 온북 vs 작년 같은 날 온북 (지금까지 잡힌 예약끼리) · 작년 마감 = 작년 최종 (앞으로 들어올 몫 참고)`);
+  const cols = [['올해', t], [past ? '작년' : '작년 같은 날', l]].concat(f ? [['작년 마감', f]] : []);
+  $('th-lead').innerHTML = `<tr><th>예약~이용 일수</th>${cols.map(([n], j) => `<th class="gap">${n}</th><th>비중</th>`).join('')}${f ? '<th class="gap">작년 마감 누적<br>(이 일수 이상 전에 잡힌 비중)</th>' : ''}</tr>`;
+  const order = P.buckets.map((b, i) => i).reverse();     // 오래전 예약 → 임박 예약
+  let cum = 0;
+  const rows = order.map(i => {
+    if (f) cum += f.v[i];
+    const lab = i === 0 ? '이용 7일 이내' : `이용 ${P.buckets[i]} 전`;
+    return `<tr><td>${lab}</td>${cols.map(([, o], j) => `<td class="gap">${val(o.v[i])}</td><td>${o.sum ? pct(o.v[i], o.sum) : NA}<span class="bar${j ? ' ly' : ''}" style="width:${o.sum ? Math.round(o.v[i] / o.sum * 60) : 0}px"></span></td>`).join('')}` +
+      (f ? `<td class="gap">${f.sum ? pct(cum, f.sum) : NA}</td>` : '') + '</tr>';
+  });
+  const day = x => x == null ? NA : nf1.format(x) + '일';
+  rows.push(`<tr class="lv1"><td>합계 · 평균 일수</td>${cols.map(([, o]) => `<td class="gap">${val(o.sum)}</td><td>${day(o.avg)}</td>`).join('')}${f ? '<td class="gap"></td>' : ''}</tr>`);
+  $('t-lead').innerHTML = rows.join('');
+  // 한 줄 해석 — 작년 마감(또는 작년 최종) 기준으로 임박 예약 비중
+  const base = f || l;
+  if (base && base.sum) {
+    const late14 = (base.v[0] + base.v[1]) / base.sum, late30 = (base.v[0] + base.v[1] + base.v[2]) / base.sum;
+    let txt = `<b>작년 ${ymLabel(ym).slice(4)}</b>은 최종 ${S.metric === 'rev' ? '매출' : '인원'}의 ${nf0.format(late14 * 100)}%가 이용 14일 이내, ${nf0.format(late30 * 100)}%가 30일 이내에 잡혔어요.`;
+    if (!past && t.avg != null && l.avg != null) txt += ` 지금까지 잡힌 예약의 평균 리드타임은 올해 ${nf0.format(t.avg)}일 · 작년 같은 날 ${nf0.format(l.avg)}일.`;
+    $('lead-insight').innerHTML = txt;
+  } else $('lead-insight').textContent = '';
+}
+
+function renderRules(){
+  const r = P.rules;
+  $('rules').innerHTML = [r.pace, r.ly, r.lead, r.same,
+    '확보율 = 그 시점 온북 ÷ 작년 마감 — 작년 같은 날 확보율과 비교하면 올해가 작년보다 빨리(늦게) 차는지 보여요.',
+    '기간 = 이용월 2달 전 1주부터 그 달 4주까지(더 먼 달은 이번 달 1주부터) · 지난 2달과 예약 중인 달만 매일 갱신해요.'].map(x => `<li>${x}</li>`).join('');
+}
+
+const META = {};
+function rowName(r){ return (META[r] && META[r].ko) || String(r); }
+function renderSide(){
+  $('sel-month').innerHTML = P.months.map(ym => `<button type="button" data-v="${ym}" aria-pressed="${ym === S.ym}">${ymLabel(ym)}<small>${isPast(ym) ? '마감' : '예약 중'}</small></button>`).join('');
+  for (const [id, v] of [['sel-course', S.course], ['sel-metric', S.metric], ['sel-cur', S.cur]])
+    for (const b of $(id).querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.v === v));
+  $('sel-cur').style.display = S.metric === 'rev' ? '' : 'none';
+}
+function render(){ renderSide(); renderSum(); renderPace(); renderLead(); renderRules(); }
+function seg(id, fn){ $(id).addEventListener('click', e => { const b = e.target.closest('button[data-v]'); if (b) { fn(b.dataset.v); render(); } }); }
+seg('sel-course', v => { S.course = v; });
+seg('sel-month', v => { S.ym = v; });
+seg('sel-metric', v => { S.metric = v; });
+seg('sel-cur', v => { S.cur = v; });
+$('sel-row').addEventListener('change', e => { S.row = Number(e.target.value); render(); });
+
+(async function init(){
+  P = await fetch('data/guam/guam_golf_pace.json?t=' + Date.now()).then(r => r.json());
+  for (const x of P.rows) R[`${x.month}|${x.course}|${x.row}`] = x;
+  for (const m of P.rowsMeta) META[m.row] = m;
+  const dep = m => [61, 62, 63].includes(m.row) ? m.depth - 1 : m.depth;   // 중간 '현지'(13행) 숨김 → 아래 현지 한 단계 올림
+  $('sel-row').innerHTML = P.rowsMeta.filter(m => !m.dup && !m.merged && m.row !== 13)
+    .map(m => `<option value="${m.row}"${m.row === S.row ? ' selected' : ''}>${'　'.repeat(Math.max(0, dep(m)))}${m.ko}</option>`).join('');
+  S.ym = P.months.find(m => m >= P.curMonth) || P.months[P.months.length - 1];
+  $('stamp').textContent = `예약 추출 ${P.extractedAt} · 매일 갱신`;
+  render();
+})().catch(e => { $('stamp').textContent = '자료를 불러오지 못했어요: ' + e.message; });
+</script>
+<script src="./js/visit-log.js"></script>
+<script src="./js/menu-visibility.js"></script>
+</body>
+</html>

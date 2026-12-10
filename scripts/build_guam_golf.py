@@ -49,8 +49,11 @@ ROW_KO = {
     'TOTAL': '합계', 'OUT BOUND': '아웃바운드', 'LOCAL': '현지', 'KR': '한국', 'SONO MEMBER': '소노 회원', 'Sono Member': '소노 회원 (개인)',
     'HANA TOUR': '하나투어', 'SONO STATION': '소노 스테이션', 'J&J MEMBER': 'J&J 회원', 'INDIVIDUAL': '개인', 'AGENCY': '여행사',
     'J&J': 'J&J (이전 거래처명)', 'JP': '일본', 'Website': '홈페이지', 'OTHERS': '기타', 'OTHERS INDIVIDUAL': '기타 개인',
-    'OTHERS AGENCY': '기타 여행사', 'MILITARY': '군인', 'GROUP': '단체', 'GUAM MATE': '괌메이트', 'FIRST TOUR': 'FIRST TOUR (하나투어)'}
-ROWS = range(11, 64)
+    'OTHERS AGENCY': '기타 여행사', 'MILITARY': '군인', 'GROUP': '단체', 'GUAM MATE': '괌메이트', 'FIRST TOUR': 'FIRST TOUR (하나투어)',
+    'GUAMJOA TOUR': '괌조아', 'DAEKUN TOUR': '대근투어'}
+# 64행~ = 양식에 덧붙인 한국 여행사(scripts/guam_template_add_agencies.py) — 화면·엑셀 순서는 한국 여행사 바로 뒤
+EXTRA_AGENCY_ROWS = (64, 65)
+ROWS = [*range(11, 39), *EXTRA_AGENCY_ROWS, *range(39, 64)]
 # 망길라오 / 탈로포포 열: 목표 PAX·REV, 실적 PAX·REV, 전년 PAX·REV
 COLS = {'망길라오': dict(bp='L', br='M', ap='N', ar='P', lp='AG', lr='AH'),
         '탈로포포': dict(bp='V', br='W', ap='X', ar='Z', lp='AK', lr='AL')}
@@ -69,6 +72,8 @@ PARTNER_GROUPS = [
     ('한국 여행사', 'LAND GOOD TOUR (LGT)', (32,)),
     ('한국 여행사', '괌메이트', (25,)),
     ('한국 여행사', 'LKD TOUR', (29,)),
+    ('한국 여행사', '괌조아 (GUAMJOA TOUR)', (64,)),
+    ('한국 여행사', '대근투어 (DAEKUN TOUR)', (65,)),
     ('한국 여행사', '그 밖의 한국 여행사', (27, 28, 30, 34, 35, 38)),
     ('한국 회원', 'J&J 회원', (20,)),
     ('한국 회원', '소노 회원 (개인)', (17, 18, 19)),
@@ -84,7 +89,7 @@ PARTNER_GROUPS = [
     ('일본 개인', '일본 홈페이지', (41,)),
     ('일본 개인', 'GORA', (42,)),
     ('일본 개인', '그 밖의 일본 개인', (43, 44, 45, 46)),
-    ('기타', '기타 여행사 (괌조아·대건·그린휴 등)', (60,)),
+    ('기타', '기타 여행사 (그린휴 등)', (60,)),
     ('기타', '기타 개인', (59,)),
     ('현지', '현지', (62,)),
     ('현지', '군인', (63,)),
@@ -94,6 +99,127 @@ MERGE_ROWS = {31: (23,)}           # J&J: 이전 거래처명(23행) → 2026 B2
 MERGED_KO = {31: 'J&J (2026 B2B + 이전 거래처명)'}
 ALLOC_PARENTS = (22, 40, 47)       # 거래처 목표 배분: 엑셀 양식에 거래처 목표가 없는 구분(한국 여행사·일본 개인·일본 여행사)
 SORT_PARENTS = (22, 47)            # 여행사 거래처는 실적(매출) 큰 순 (사용자 지시 2026-12-09)
+
+
+PACE_NAME = 'guam_golf_pace.json'
+PACE_BACK = 2             # 주별 예약 추이: 이용월 2달 전 1주부터 (예: 12월 이용 → 10월 1주 ~ 12월 4주) · 더 먼 달은 이번 달 1주부터
+WEEK_ENDS = (7, 14, 21, None)   # 매월 1주=1~7일 · 2주=8~14일 · 3주=15~21일 · 4주=22일~말일 (None=말일)
+LEAD_BUCKETS = [(0, 7, '7일 이내'), (8, 14, '8~14일'), (15, 30, '15~30일'), (31, 60, '31~60일'), (61, 90, '61~90일'), (91, None, '91일 이상')]
+
+
+def ym_shift(ym, k):
+    y, m = map(int, ym.split('-'))
+    t = y * 12 + (m - 1) + k
+    return f'{t // 12}-{t % 12 + 1:02d}'
+
+
+def _ly_day(d):
+    """작년 같은 날 (2/29 → 2/28)."""
+    try:
+        return d.replace(year=d.year - 1)
+    except ValueError:
+        return d.replace(year=d.year - 1, day=28)
+
+
+def lead_days(r):
+    """예약~이용 일수 (생성일 없으면 None, 음수는 0)."""
+    if r.get('created') is None or r.get('Start date') is None:
+        return None
+    return max(0, (r['Start date'] - r['created']).days)
+
+
+def build_pace(by_ym, keep, calc_ws, months, as_of, cm):
+    """주별 예약 추이 + 리드타임 — 엑셀과 같은 수식(SheetCalc)으로 행별 계산.
+    추이: 각 주 끝(23:59) 온북 — 예약 생성·취소 시각으로 재구성. 작년 = 같은 날짜의 작년 온북.
+    리드타임: 예약~이용 일수 구간별 인원 · 평균 일수. 지난 달 = 최종 실적끼리, 이번 달부터 = 오늘 온북 vs 작년 같은 날 온북(+작년 마감)."""
+    import calendar
+    cut = lambda d: datetime(d.year, d.month, d.day, 23, 59, 59)
+    t_now, t_ly = cut(as_of), cut(_ly_day(as_of))
+
+    def calc(rows, m, pred):
+        sc = SheetCalc(calc_ws, m, agg_of(rows, keep, pred), statics=False)
+        out = {}
+        for course, C in COLS.items():
+            v = {r: [sc(f"{C['ap']}{r}") or 0.0, sc(f"{C['ar']}{r}") or 0.0] for r in ROWS}
+            for dst, srcs in MERGE_ROWS.items():          # J&J 이전 거래처명 → 현재 행 (화면과 같게)
+                for s_ in srcs:
+                    v[dst] = [v[dst][0] + v[s_][0], v[dst][1] + v[s_][1]]
+                    v[s_] = [0.0, 0.0]
+            out[course] = v
+        return out
+
+    def leadcopy(rows):
+        out = []
+        for r in rows:
+            ld = lead_days(r)
+            if ld is not None:
+                out.append({**r, 'Total': ld})
+        return out
+
+    points, recs = {}, {}
+    for ym in months:
+        m = int(ym[5:])
+        ty_rows, ly_rows = by_ym.get(ym, []), by_ym.get(ym_shift(ym, -12), [])
+        past = ym < cm
+        pts = []
+        gap = (int(ym[:4]) * 12 + int(ym[5:])) - (int(cm[:4]) * 12 + int(cm[5:]))
+        back = max(PACE_BACK, gap)          # 먼 달(예: 3월)도 오늘이 든 이번 달부터 보이게
+        for k in range(-back, 1):
+            mm = ym_shift(ym, k)
+            y_, m_ = map(int, mm.split('-'))
+            last = calendar.monthrange(y_, m_)[1]
+            for w, d_end in enumerate(WEEK_ENDS, 1):
+                start, end = date(y_, m_, (1, 8, 15, 22)[w - 1]), date(y_, m_, d_end or last)
+                if end < as_of:
+                    state, t_ty, t_ly_ = 'past', cut(end), cut(_ly_day(end))
+                elif start <= as_of:
+                    state, t_ty, t_ly_ = 'now', t_now, t_ly
+                else:
+                    state, t_ty, t_ly_ = 'future', None, cut(_ly_day(end))
+                pts.append({'label': f'{m_}월 {w}주', 'start': str(start), 'end': str(end), 'state': state,
+                            'tyAt': f'{t_ty:%Y-%m-%d}' if t_ty else None, 'lyAt': f'{t_ly_:%Y-%m-%d}'})
+                ty_v = calc(ty_rows, m, lambda r, t=t_ty: active_at(r, t)) if t_ty else None
+                ly_v = calc(ly_rows, m, lambda r, t=t_ly_: active_at(r, t))
+                for course in COLS:
+                    for r in ROWS:
+                        rec = recs.setdefault((ym, course, r), {'month': ym, 'course': course, 'row': r, 'ty': [], 'ly': []})
+                        rec['ty'].append([round(ty_v[course][r][0]), round(ty_v[course][r][1])] if ty_v else None)
+                        rec['ly'].append([round(ly_v[course][r][0]), round(ly_v[course][r][1])])
+        points[ym] = pts
+        # 최종(마감) — 올해는 지난 달만
+        fin_ly = calc(ly_rows, m, lambda r: not r['cancelled'])
+        fin_ty = calc(ty_rows, m, lambda r: not r['cancelled']) if past else None
+        # 리드타임: 지난 달 = 최종끼리 / 이번 달부터 = 오늘 온북 vs 작년 같은 날 온북 (+작년 마감)
+        sides = {'ty': (ty_rows, (lambda r: not r['cancelled']) if past else (lambda r: active_at(r, t_now))),
+                 'ly': (ly_rows, (lambda r: not r['cancelled']) if past else (lambda r: active_at(r, t_ly)))}
+        if not past:
+            sides['lyf'] = (ly_rows, lambda r: not r['cancelled'])
+        lead = {}
+        for side, (rows, pred) in sides.items():
+            buckets = []
+            for lo, hi, _ in LEAD_BUCKETS:
+                buckets.append(calc(rows, m, lambda r, lo=lo, hi=hi, p=pred: p(r) and (ld := lead_days(r)) is not None
+                                    and ld >= lo and (hi is None or ld <= hi)))
+            sums = calc(leadcopy(rows), m, pred)
+            lead[side] = (buckets, sums)
+        for course in COLS:
+            for r in ROWS:
+                rec = recs[(ym, course, r)]
+                rec['lyFinal'] = [round(fin_ly[course][r][0]), round(fin_ly[course][r][1])]
+                if fin_ty:
+                    rec['tyFinal'] = [round(fin_ty[course][r][0]), round(fin_ty[course][r][1])]
+                rec['lead'] = {side: {'pax': [round(b[course][r][0]) for b in bk], 'rev': [round(b[course][r][1]) for b in bk],
+                                      'days': round(sm[course][r][1]), 'n': round(sm[course][r][0])}
+                               for side, (bk, sm) in lead.items()}
+    rows_out = [x for x in recs.values()
+                if any(v and (v[0] or v[1]) for v in x['ty'] + x['ly']) or any(x.get('lyFinal') or [])]
+    return {'months': list(months), 'points': points, 'buckets': [b[2] for b in LEAD_BUCKETS], 'rows': rows_out,
+            'rules': {
+                'pace': '주별 온북 = 그 주 마지막 날 하루 끝(23:59) 온북 — 예약 생성·취소 시각으로 다시 계산 · 1주=1~7일, 2주=8~14일, 3주=15~21일, 4주=22일~말일 · 이번 주는 오늘까지',
+                'ly': '작년 = 같은 날짜의 작년 온북 (이번 주는 작년 같은 날) · 작년 마감 = 작년 같은 달 최종 실적(취소 제외)',
+                'lead': '리드타임 = 예약한 날 → 이용일까지 일수 · 지난 달 = 최종 실적끼리, 이번 달부터 = 오늘 온북 vs 작년 같은 날 온북 (작년 마감은 참고)',
+                'same': '숫자는 온북·FCST 화면과 같은 엑셀 수식 — 취소 제외, 국적 KR 개인 예약 = 한국 개인(채널 KR)',
+            }}
 
 
 def order_metas(metas, idx, months):
@@ -572,8 +698,14 @@ def main():
     data['rateRule'] = f'추천 반영률 = 100%와 (올해 최근 {RATE_DAYS // 7}주 예약 증가율 ÷ 작년 같은 {RATE_DAYS // 7}주 증가율)의 중간값 ({int(RATE_MIN*100)}~{int(RATE_MAX*100)}%, 5% 단위)'
     data['partnerGroups'] = [{'category': c, 'name': n, 'rows': list(rs)} for c, n, rs in PARTNER_GROUPS]
     data['pmMonths'] = [ym_add(cm, k) for k in range(-PM_BACK, PM_AHEAD + 1) if ym_add(cm, k) in VIEW_MONTHS]
+    # 주별 예약 추이 · 리드타임 (지난 2달 + 예약 중인 달)
+    pace_months = [ym for ym in VIEW_MONTHS if ym_shift(cm, -PACE_BACK) <= ym <= (live_months[-1] if live_months else cm)]
+    pace = build_pace(by_ym, keep, feb, pace_months, as_of, cm)
+    pace.update({'asOf': str(as_of), 'extractedAt': f'{extracted:%Y-%m-%d %H:%M}', 'liveMonths': live_months, 'curMonth': cm,
+                 'rowsMeta': [{k: m[k] for k in ('row', 'ko', 'depth', 'parent', 'leaf', 'dup', 'merged') if k in m} for m in rows_meta]})
+    (a.out_dir / PACE_NAME).write_text(json.dumps(pace, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     data['excelMap'] = finish_excel(a.out_dir / XLSX_NAME, idx, rows_meta, live_months, as_of, extracted, t_d1, t_d7,
-                                    data['pmMonths'], status, mult_rows, rate_rows)
+                                    data['pmMonths'], status, mult_rows, rate_rows, pace=pace)
     (a.out_dir / 'guam_golf.json').write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     daily = {'asOf': str(as_of), 'extractedAt': data['extractedAt'], 'dates': [str(d) for d in trend_days],
              'note': '각 날짜 하루 끝(23:59) 온북 — 예약 생성·취소 시각으로 다시 계산. 마지막 날은 추출 시각까지.',
@@ -594,15 +726,18 @@ DELTA_FMT = '[Blue]"▲"#,##0;[Red]"▼"#,##0;0'
 GROW_FMT = '[Blue]"▲"0%;[Red]"▼"0%;0%'
 
 
-def finish_excel(xlsx, idx, rows_meta, live_months, as_of, extracted, t_d1, t_d7, pm_months=(), status=None, mult_rows=(), rate_rows=()):
-    """매일 엑셀 마무리: ① 'Last Week' 칸 자동 채움 ② FCST 시트 ③ 예약비교 시트. 화면이 FCST 저장값을 넣을 칸 위치를 돌려준다."""
+def finish_excel(xlsx, idx, rows_meta, live_months, as_of, extracted, t_d1, t_d7, pm_months=(), status=None, mult_rows=(), rate_rows=(), pace=None):
+    """매일 엑셀 마무리: ① 'Last Week' 칸 자동 채움 ② FCST 시트 ③ 예약비교 시트 ④ 예약추이(주별·리드타임) 시트.
+    화면이 FCST 저장값을 넣을 칸 위치를 돌려준다."""
     wb = openpyxl.load_workbook(xlsx)
     fill_last_week(wb, idx, t_d7)
-    for name in ('FCST', '예약비교', '거래처별 월별'):
+    for name in ('FCST', '예약비교', '거래처별 월별', '예약추이'):
         if name in wb.sheetnames:
             del wb[name]
     emap = add_fcst_sheet(wb, idx, rows_meta, live_months, as_of, extracted, mult_rows)
     add_compare_sheet(wb, idx, rows_meta, live_months, as_of, extracted, t_d1, t_d7)
+    if pace:
+        add_pace_sheet(wb, pace, as_of, extracted)
     if pm_months:
         emap['pm'] = add_partner_month_sheet(wb, idx, pm_months, status or {}, mult_rows, as_of, extracted)
     wb.calculation.fullCalcOnLoad = True
@@ -950,6 +1085,164 @@ def add_compare_sheet(wb, idx, rows_meta, live_months, as_of, extracted, t_d1, t
                 r += 1
             r += 1
     ws.freeze_panes = 'B4'
+
+
+def add_pace_sheet(wb, pace, as_of, extracted):
+    """예약추이 시트: 이용월마다 ① 주별 온북 누적 표(올해·작년 같은 날·전년비·주간 순증·작년 마감 대비 확보율, 한국·일본·현지)
+    ② 꺾은선 그래프(합계 인원 올해 vs 작년) ③ 리드타임(예약~이용 일수) 구간별 인원·비중·평균. 망길라오+탈로포포 합계."""
+    from openpyxl.chart import LineChart, Reference
+    from openpyxl.utils import get_column_letter as L
+    st = _styles()
+    ws = wb.create_sheet('예약추이')
+    ws['A1'] = f'괌 골프 주별 예약 추이 · 리드타임 · 망길라오+탈로포포 · 기준일 {as_of} (예약 추출 {extracted:%m/%d %H:%M})'
+    ws['A1'].font = st['title']
+    ws['A2'] = pace['rules']['pace'] + ' · ' + pace['rules']['ly']
+    ws['A2'].font = st['note']
+    ws['A3'] = pace['rules']['lead'] + ' · ' + pace['rules']['same']
+    ws['A3'].font = st['note']
+    ws.column_dimensions['A'].width = 30
+    idx = {(x['month'], x['course'], x['row']): x for x in pace['rows']}
+
+    def both(ym, row, side, i, k):
+        s, any_ = 0, False
+        for c in ('망길라오', '탈로포포'):
+            x = idx.get((ym, c, row))
+            v = x and x[side][i]
+            if v:
+                s += v[k]; any_ = True
+            elif x and v is None:
+                return None
+        return s if any_ else 0
+
+    def fin(ym, row, key, k):
+        vs = [idx.get((ym, c, row), {}).get(key) for c in ('망길라오', '탈로포포')]
+        vs = [v[k] for v in vs if v]
+        return sum(vs) if vs else None
+
+    def hdr(r, c1, c2):
+        for c in range(c1, c2 + 1):
+            cell = ws.cell(r, c)
+            cell.fill, cell.font, cell.alignment, cell.border = st['hdr_fill'], st['hdr_font'], st['center'], st['border']
+
+    r = 5
+    for ym in pace['months']:
+        pts = pace['points'][ym]
+        n = len(pts)
+        past = ym < pace['curMonth']
+        last_c = 2 + n                                       # 마지막 열 = 작년 마감
+        ws.cell(r, 1, f'{_ym_ko(ym)} 이용 · 주별 온북 누적' + (' (마감)' if past else ' (예약 중)')).font = st['title']
+        r += 1
+        hr = r
+        ws.cell(hr, 1, '구분')
+        for i, p in enumerate(pts):
+            lab = p['label'] + (f"\n({as_of:%m/%d})" if p['state'] == 'now' else '')
+            ws.cell(hr, 2 + i, lab)
+            ws.column_dimensions[L(2 + i)].width = max(ws.column_dimensions[L(2 + i)].width or 0, 10)
+        ws.cell(hr, last_c, '작년 마감')
+        ws.column_dimensions[L(last_c)].width = max(ws.column_dimensions[L(last_c)].width or 0, 11)
+        hdr(hr, 1, last_c)
+        lines = [('합계 인원 · 올해', 11, 'ty', 0), ('합계 인원 · 작년 같은 날', 11, 'ly', 0)]
+        r += 1
+        r_ty, r_ly = r, r + 1
+        for lab, row, side, k in lines:
+            ws.cell(r, 1, lab)
+            for i in range(n):
+                ws.cell(r, 2 + i, both(ym, row, side, i, k))
+            if side == 'ly':
+                ws.cell(r, last_c, fin(ym, 11, 'lyFinal', 0))
+            r += 1
+        r_yoy, r_dty, r_dly, r_sty, r_sly = r, r + 1, r + 2, r + 3, r + 4
+        ws.cell(r_yoy, 1, '합계 인원 · 전년비')
+        ws.cell(r_dty, 1, '합계 인원 · 올해 주간 순증')
+        ws.cell(r_dly, 1, '합계 인원 · 작년 주간 순증')
+        ws.cell(r_sty, 1, '올해 확보율 (작년 마감 대비)')
+        ws.cell(r_sly, 1, '작년 확보율 (작년 마감 대비)')
+        lf = f'${L(last_c)}${r_ly}'
+        for i in range(n):
+            c = L(2 + i)
+            ws.cell(r_yoy, 2 + i, f'=IF(AND(ISNUMBER({c}{r_ty}),N({c}{r_ly})>0),{c}{r_ty}/{c}{r_ly}-1,"")')
+            if i:
+                p_ = L(1 + i)
+                ws.cell(r_dty, 2 + i, f'=IF(AND(ISNUMBER({c}{r_ty}),ISNUMBER({p_}{r_ty})),{c}{r_ty}-{p_}{r_ty},"")')
+                ws.cell(r_dly, 2 + i, f'=IF(AND(ISNUMBER({c}{r_ly}),ISNUMBER({p_}{r_ly})),{c}{r_ly}-{p_}{r_ly},"")')
+            ws.cell(r_sty, 2 + i, f'=IF(AND(ISNUMBER({c}{r_ty}),N({lf})>0),{c}{r_ty}/{lf},"")')
+            ws.cell(r_sly, 2 + i, f'=IF(N({lf})>0,{c}{r_ly}/{lf},"")')
+            ws.cell(r_yoy, 2 + i).number_format = GROW_FMT
+            ws.cell(r_dty, 2 + i).number_format = DELTA_FMT
+            ws.cell(r_dly, 2 + i).number_format = DELTA_FMT
+            ws.cell(r_sty, 2 + i).number_format = PCT_FMT
+            ws.cell(r_sly, 2 + i).number_format = PCT_FMT
+        r = r_sly + 1
+        for lab, row, k in (('한국 인원', 15, 0), ('일본 인원', 39, 0), ('현지 인원', 61, 0), ('합계 매출 (USD)', 11, 1)):
+            for side, tag in (('ty', '올해'), ('ly', '작년 같은 날')):
+                ws.cell(r, 1, f'{lab} · {tag}')
+                for i in range(n):
+                    ws.cell(r, 2 + i, both(ym, row, side, i, k))
+                if side == 'ly':
+                    ws.cell(r, last_c, fin(ym, row, 'lyFinal', k))
+                for c in range(2, last_c + 1):
+                    ws.cell(r, c).number_format = USD_FMT if k else '#,##0;-#,##0;0'
+                r += 1
+        for rr in range(hr + 1, r):
+            for c in range(1, last_c + 1):
+                ws.cell(rr, c).border = st['border']
+            if rr in (r_ty, r_ly):
+                for c in range(1, last_c + 1):
+                    ws.cell(rr, c).font = st['bold']
+                    if c > 1:
+                        ws.cell(rr, c).number_format = '#,##0;-#,##0;0'
+        # 그래프 — 합계 인원 올해 vs 작년 같은 날
+        ch = LineChart()
+        ch.title = f'{_ym_ko(ym)} 이용 · 주별 온북 누적 (인원)'
+        ch.height, ch.width = 7.5, 17
+        ch.y_axis.title = '인원'
+        ch.y_axis.majorGridlines = None
+        data_ref = Reference(ws, min_col=1, max_col=1 + n, min_row=r_ty, max_row=r_ly)
+        ch.add_data(data_ref, from_rows=True, titles_from_data=True)
+        ch.set_categories(Reference(ws, min_col=2, max_col=1 + n, min_row=hr, max_row=hr))
+        ch.series[0].graphicalProperties.line.solidFill = 'C00000'
+        ch.series[0].graphicalProperties.line.width = 28000
+        ch.series[1].graphicalProperties.line.solidFill = 'A6A6A6'
+        ch.series[1].graphicalProperties.line.dashStyle = 'dash'
+        ch.legend.position = 'b'
+        ch.roundedCorners = False
+        ch.x_axis.delete = False
+        ch.y_axis.delete = False
+        ch.legend.overlay = False
+        ws.add_chart(ch, f'{L(last_c + 2)}{hr}')
+        # 리드타임 표 — 합계
+        r += 1
+        ws.cell(r, 1, f'{_ym_ko(ym)} 이용 · 리드타임 (예약~이용 일수) · 합계 인원').font = st['bold']
+        r += 1
+        lead_hr = r
+        sides = [('ty', '올해 (최종)' if past else f'올해 ({as_of:%m/%d} 온북)'), ('ly', '작년 (최종)' if past else f'작년 같은 날')]
+        if not past:
+            sides.append(('lyf', '작년 마감'))
+        ws.cell(lead_hr, 1, '예약~이용 일수')
+        for j, (_, tag) in enumerate(sides):
+            ws.cell(lead_hr, 2 + 2 * j, f'{tag} 인원')
+            ws.cell(lead_hr, 3 + 2 * j, '비중')
+        hdr(lead_hr, 1, 1 + 2 * len(sides))
+        r += 1
+        first = r
+        for bi, bname in enumerate(pace['buckets']):
+            ws.cell(r, 1, f'이용 {bname} 전 예약' if bname != '7일 이내' else '이용 7일 이내 예약')
+            for j, (side, _) in enumerate(sides):
+                v = sum((idx.get((ym, c, 11)) or {}).get('lead', {}).get(side, {}).get('pax', [0] * 6)[bi] for c in ('망길라오', '탈로포포'))
+                ws.cell(r, 2 + 2 * j, v).number_format = '#,##0;-#,##0;0'
+                col = L(2 + 2 * j)
+                ws.cell(r, 3 + 2 * j, f'=IF(SUM({col}${first}:{col}${first + len(pace["buckets"]) - 1})>0,{col}{r}/SUM({col}${first}:{col}${first + len(pace["buckets"]) - 1}),"")').number_format = PCT_FMT
+            r += 1
+        ws.cell(r, 1, '평균 일수').font = st['bold']
+        for j, (side, _) in enumerate(sides):
+            d_ = sum((idx.get((ym, c, 11)) or {}).get('lead', {}).get(side, {}).get('days', 0) for c in ('망길라오', '탈로포포'))
+            n_ = sum((idx.get((ym, c, 11)) or {}).get('lead', {}).get(side, {}).get('n', 0) for c in ('망길라오', '탈로포포'))
+            ws.cell(r, 2 + 2 * j, round(d_ / n_, 1) if n_ else None).number_format = '0.0"일"'
+        for rr in range(lead_hr + 1, r + 1):
+            for c in range(1, 2 + 2 * len(sides)):
+                ws.cell(rr, c).border = st['border']
+        r = max(r + 3, hr + 18)
+    ws.freeze_panes = 'B5'
 
 
 if __name__ == '__main__':
