@@ -323,6 +323,22 @@ LOCAL_PRODUCT_KEYS = ('GUAM RESIDENT', 'RESIDENT TWILIGHT', 'GF RESIDENT', 'LOCA
                       'RES PROMO', 'US CITIZEN', 'H/U', 'PLATFORM GUEST', '9-H GUAM')
 
 
+JJ_CLIENTS = ('j&j marketing', 'j&j marketing (2026 b2b)')
+JJ_HS_NAME = 'J&J HOMESHOPPING'
+_HS_PROD = re.compile(r'HOME\s*SHOP|HOMESHOP', re.I)
+_HS_NOTE = re.compile(r'홈\s*쇼핑|롯데\s*홈|LOTTE\s*HOME|HOME\s*SHOP|HOMESHOP', re.I)
+
+
+def tag_homeshopping(r):
+    """J&J 홈쇼핑 물량을 거래처명 'J&J HOMESHOPPING'으로 따로 묶는다 (사용자 지시 2026-12-11: 메인 표 별도 줄).
+    J&J(이전 거래처명·2026 B2B) 예약 중 상품명에 Homeshopping(예: Green Fee KT Homeshopping)이 있거나
+    메모에 홈쇼핑·롯데홈쇼핑이 적힌 것 — 양식 66행이 이 이름을 찾는다. 메모는 판별에만 쓰고 내보내지 않는다."""
+    name = str(r.get('clientName') or '').strip().lower()
+    if name in JJ_CLIENTS and (_HS_PROD.search(str(r.get('typeName') or '')) or _HS_NOTE.search(str(r.get('Notes') or ''))):
+        r['clientName'] = JJ_HS_NAME
+    return r
+
+
 def classify_channel(r, listed_clients):
     """엑셀 Channel 규칙: 거래처·그룹 행은 공란(거래처명으로 집계), 나머지는 국적·상품으로."""
     grp = str(r.get('clientGroupName') or '').strip()

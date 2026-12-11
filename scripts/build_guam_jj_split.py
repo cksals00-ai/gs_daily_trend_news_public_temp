@@ -30,7 +30,7 @@ OUT_NAME = 'guam_jj_split.json'
 SPLIT_START = '2026-04'   # J&J 2026-03 248명 → 4월 49명, 같은 달 LAND STAR·FIRST TOUR 시작
 N_MONTHS = 12             # 2026-04 ~ 2027-03 (그 뒤 달은 작년도 이미 3곳 구조라 비교가 안 됨)
 GROUPS = [
-    {'key': 'JJ', 'name': 'J&J', 'full': 'J&J (2026 B2B + 이전 거래처명)', 'rows': [23, 31]},
+    {'key': 'JJ', 'name': 'J&J', 'full': 'J&J (2026 B2B + 이전 거래처명 + 홈쇼핑)', 'rows': [23, 31, 66]},
     {'key': 'FT', 'name': '퍼스트투어', 'full': '퍼스트투어 (FIRST TOUR + LAND STAR)', 'rows': [37, 36]},
     {'key': 'EF', 'name': '모두투어', 'full': '모두투어 (E&F)', 'rows': [24]},
 ]
@@ -42,7 +42,7 @@ OTHERS = [
     {'key': 'KR', 'name': '한국 전체', 'rows': [15]},
     {'key': 'KIM', 'name': '한국 개인·회원', 'note': '나머지 한국 손님 − 다른 한국 여행사 (J&J 손님이 옮겨 갔을 수 있는 여행사를 뺀 비교군)'},
 ]
-NEED_ROWS = (15, 20, 22, 23, 24, 31, 36, 37)
+NEED_ROWS = (15, 20, 22, 23, 24, 31, 36, 37, 66)   # 66 = J&J 홈쇼핑(2026-12-11 별도 줄) — 구조 분석에선 J&J 로 합침
 
 
 def ym_add(ym, k):

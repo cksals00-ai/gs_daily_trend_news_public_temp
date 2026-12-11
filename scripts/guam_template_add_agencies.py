@@ -2,6 +2,7 @@
 """괌 온북 엑셀 양식(data/guam/onbook_template.xlsx)에 한국 여행사 거래처 행을 덧붙인다.
 
 사용자 지시 2026-12-10: 여행사에 괌조아(GUAMJOA TOUR)·대근투어(DAEKUN TOUR BOOKING KOREA) 추가.
+2026-12-11: J&J 홈쇼핑(66행, 'J&J HOMESHOPPING' — build_guam_onbook_excel.tag_homeshopping 이 붙이는 이름) 추가.
   - 기존 행 번호(11~63)는 그대로 두고 64행부터 붙인다 → 서버에 저장된 FCST 키(월|골프장|행)가 바뀌지 않는다.
   - 수식 시트(Dec·Jan_2027·Feb_2027): 33행(TOTO BOOKING) 수식·서식을 옮겨 쓰고 거래처명만 바꾼다.
     22행(한국 여행사) 합계 범위에 새 행을 넣는다 → 양식이 이름을 찾으므로 이 거래처는 '기타 여행사(Other)'에서 빠지고
@@ -23,6 +24,7 @@ REF_ROW, REF_CLIENT = 33, 'TOTOBOOKING GUAM'
 EXTRA = [
     (64, 'GUAMJOA TOUR', 'GUAMJOA TOUR'),
     (65, 'DAEKUN TOUR', 'DAEKUN TOUR BOOKING KOREA'),
+    (66, 'J&J HOMESHOPPING', 'J&J HOMESHOPPING'),   # 2026-12-11 J&J 홈쇼핑 별도 줄 — 빌더가 홈쇼핑 예약 거래처명을 이 이름으로 바꿈
 ]
 
 

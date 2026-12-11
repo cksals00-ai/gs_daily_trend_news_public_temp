@@ -50,9 +50,9 @@ ROW_KO = {
     'HANA TOUR': '하나투어', 'SONO STATION': '소노 스테이션', 'J&J MEMBER': 'J&J 회원', 'INDIVIDUAL': '개인', 'AGENCY': '여행사',
     'J&J': 'J&J (이전 거래처명)', 'JP': '일본', 'Website': '홈페이지', 'OTHERS': '기타', 'OTHERS INDIVIDUAL': '기타 개인',
     'OTHERS AGENCY': '기타 여행사', 'MILITARY': '군인', 'GROUP': '단체', 'GUAM MATE': '괌메이트', 'FIRST TOUR': 'FIRST TOUR (하나투어)',
-    'GUAMJOA TOUR': '괌조아', 'DAEKUN TOUR': '대근투어'}
+    'GUAMJOA TOUR': '괌조아', 'DAEKUN TOUR': '대근투어', 'J&J HOMESHOPPING': 'J&J 홈쇼핑'}
 # 64행~ = 양식에 덧붙인 한국 여행사(scripts/guam_template_add_agencies.py) — 화면·엑셀 순서는 한국 여행사 바로 뒤
-EXTRA_AGENCY_ROWS = (64, 65)
+EXTRA_AGENCY_ROWS = (64, 65, 66)   # 64 괌조아 · 65 대근투어 · 66 J&J 홈쇼핑
 ROWS = [*range(11, 39), *EXTRA_AGENCY_ROWS, *range(39, 64)]
 # 망길라오 / 탈로포포 열: 목표 PAX·REV, 실적 PAX·REV, 전년 PAX·REV
 COLS = {'망길라오': dict(bp='L', br='M', ap='N', ar='P', lp='AG', lr='AH'),
@@ -66,6 +66,7 @@ MIN_LY_OTB_PAX = 20
 PARTNER_GROUPS = [
     ('한국 여행사', '퍼스트투어 (FIRST TOUR + LAND STAR)', (37, 36)),
     ('한국 여행사', 'J&J (2026 B2B + 이전 거래처명)', (31,)),
+    ('한국 여행사', 'J&J 홈쇼핑', (66,)),
     ('한국 여행사', '모두투어 (E&F)', (24,)),
     ('한국 여행사', 'TOTO BOOKING', (33,)),
     ('한국 여행사', 'NEW TTS TOUR', (26,)),
@@ -284,7 +285,9 @@ def export_rows(day_dir: Path, keep):
             g = lambda k: r[ix[k]] if k in ix and ix[k] < len(r) else None
             if g('Id') in (None, '') or _truth(g('Cancelled')):
                 continue
-            row = {k: g(k) for k in ('Id', 'Start date', 'Total', *B.KEY_FIELDS, *CLASSIFY_FIELDS)}
+            row = {k: g(k) for k in ('Id', 'Start date', 'Total', 'Notes', *B.KEY_FIELDS, *CLASSIFY_FIELDS)}
+            B.tag_homeshopping(row)                         # J&J 홈쇼핑 → 'J&J HOMESHOPPING' (66행)
+            row.pop('Notes', None)
             if not row.get('Channel'):
                 row['Channel'] = B.classify_channel(row, keep)
             out.append(row)
@@ -314,6 +317,9 @@ def db_rows(db_path: Path, months, keep):
             'no_show': _truth(r.get('No show')), 'check_in': _truth(r.get('Check in')), 'Id': 1,
             **{k: r.get(k) for k in CLASSIFY_FIELDS},
         })
+        if str(out[-1].get('clientName') or '').strip().lower() in B.JJ_CLIENTS:       # J&J 홈쇼핑 → 66행
+            t = B.tag_homeshopping({'clientName': out[-1]['clientName'], 'typeName': out[-1].get('typeName'), 'Notes': r.get('Notes')})
+            out[-1]['clientName'] = t['clientName']
         if not out[-1]['Channel']:
             out[-1]['Channel'] = B.classify_channel(out[-1], keep)
     db.close()
