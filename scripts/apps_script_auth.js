@@ -517,11 +517,16 @@ function handleExportVisits_(params) {
 // 괌 골프 FCST 저장소 — docs/guam-golf.html 「FCST 저장」 (Apps Script 프로젝트에서는 GuamFcst.gs 파일)
 // 키 = 이용월|골프장|엑셀행 (예: 2026-12|망길라오|23), 값 = 매출 FCST(USD), note = 사유. 키마다 최신값 1줄(덮어쓰기).
 // value 가 null/'' 이면 그 키를 지운다(추천값으로 되돌림).
+// v10 (2026-12-11): 저장할 때마다 GUAM_FCST_LOG 시트에 변경 기록(시각·저장한 사람·키·이전값→새값·사유) — 화면 「FCST 변경 추이」.
+//   처음 쓰일 때 지금 저장값을 시작점으로 기록한다(그 전 변경 이력은 남아 있지 않음). 불러오기 = load_guam_fcst_log.
 // ============================================================================
-const GUAM_FCST_SHEET   = 'GUAM_FCST';
+const GUAM_FCST_SHEET = 'GUAM_FCST';
 const GUAM_FCST_HEADERS = ['key', 'value_usd', 'updated_at', 'updated_by', 'note'];
-const GUAM_FCST_MAX     = 500;
-const GUAM_FCST_ROLES   = ['admin', 'executive', 'sales'];
+const GUAM_FCST_MAX = 500;
+const GUAM_FCST_ROLES = ['admin', 'executive', 'sales'];
+const GUAM_FCST_LOG_SHEET = 'GUAM_FCST_LOG';
+const GUAM_FCST_LOG_HEADERS = ['at', 'by', 'key', 'old_usd', 'new_usd', 'note'];
+const GUAM_FCST_LOG_MAX = 5000;
 
 function getGuamFcstSheet_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -538,6 +543,32 @@ function getGuamFcstSheet_() {
   return sh;
 }
 
+function getGuamFcstLogSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(GUAM_FCST_LOG_SHEET);
+  if (!sh) {
+    sh = ss.insertSheet(GUAM_FCST_LOG_SHEET);
+    sh.setFrozenRows(1);
+  }
+  const n = GUAM_FCST_LOG_HEADERS.length;
+  if (String(sh.getRange(1, n).getValue()) !== GUAM_FCST_LOG_HEADERS[n - 1]) {
+    sh.getRange(1, 1, 1, n).setValues([GUAM_FCST_LOG_HEADERS]);
+    sh.getRange(1, 1, 1, n).setFontWeight('bold');
+  }
+  if (sh.getLastRow() < 2) {
+    // 처음: 지금 저장값을 시작점으로 (이전값 칸은 비움 — 그 전 이력은 없음)
+    const src = getGuamFcstSheet_();
+    const last = src.getLastRow();
+    if (last >= 2) {
+      const seed = src.getRange(2, 1, last - 1, GUAM_FCST_HEADERS.length).getValues()
+        .filter(function (r) { return r[0]; })
+        .map(function (r) { return [r[2] || new Date().toISOString(), r[3] || '', String(r[0]), '', Number(r[1]), String(r[4] || '')]; });
+      if (seed.length) sh.getRange(2, 1, seed.length, n).setValues(seed);
+    }
+  }
+  return sh;
+}
+
 function handleSaveGuamFcst_(body) {
   const user = authedUser_(getSheet_(), body.token);
   if (!user) return err_('인증이 만료되었습니다. 다시 로그인해주세요.', 'unauthorized');
@@ -547,29 +578,39 @@ function handleSaveGuamFcst_(body) {
   if (entries.length > GUAM_FCST_MAX) return err_('한 번에 저장할 수 있는 개수를 넘었습니다.', 'too_large');
   const keyRe = /^\d{4}-\d{2}\|(망길라오|탈로포포)\|\d{1,3}$/;
   const sh = getGuamFcstSheet_();
+  const log = getGuamFcstLogSheet_();   // 처음이면 바꾸기 전 저장값을 시작점으로 기록
   const last = sh.getLastRow();
-  const keys = last >= 2 ? sh.getRange(2, 1, last - 1, 1).getValues().map(function (r) { return String(r[0]); }) : [];
+  const cur = last >= 2 ? sh.getRange(2, 1, last - 1, GUAM_FCST_HEADERS.length).getValues() : [];
+  const keys = cur.map(function (r) { return String(r[0]); });
   const now = new Date().toISOString();
   const dels = [];
+  const logs = [];
   let n = 0;
   entries.forEach(function (x) {
     const k = String((x && x.key) || '');
     if (!keyRe.test(k)) return;
     const i = keys.indexOf(k);
     if (x.value === null || x.value === '') {
-      if (i >= 0 && dels.indexOf(i) < 0) dels.push(i);
+      if (i >= 0 && dels.indexOf(i) < 0) {
+        dels.push(i);
+        logs.push([now, user.email, k, Number(cur[i][1]), '', '추천값으로 되돌림']);
+      }
       return;
     }
     const v = Number(x.value);
     if (!isFinite(v) || v < 0 || v > 1e8) return;
     const note = String((x && x.note) || '').slice(0, 300);
     const row = [k, Math.round(v * 100) / 100, now, user.email, note];
-    if (i >= 0) sh.getRange(i + 2, 1, 1, row.length).setValues([row]);
-    else { sh.appendRow(row); keys.push(k); }
+    const old = i >= 0 ? Number(cur[i][1]) : '';
+    const oldNote = i >= 0 ? String(cur[i][4] || '') : '';
+    if (i >= 0) { sh.getRange(i + 2, 1, 1, row.length).setValues([row]); cur[i] = row; }
+    else { sh.appendRow(row); keys.push(k); cur.push(row); }
+    if (old === '' || Math.abs(old - row[1]) >= 0.005 || oldNote !== note) logs.push([now, user.email, k, old, row[1], note]);
     n++;
   });
   dels.sort(function (a, b) { return b - a; }).forEach(function (i) { sh.deleteRow(i + 2); });
-  return ok_({ saved: n, removed: dels.length, updated_at: now, updated_by: user.email });
+  if (logs.length) log.getRange(log.getLastRow() + 1, 1, logs.length, GUAM_FCST_LOG_HEADERS.length).setValues(logs);
+  return ok_({ saved: n, removed: dels.length, logged: logs.length, updated_at: now, updated_by: user.email });
 }
 
 function handleLoadGuamFcst_(params) {
@@ -586,6 +627,24 @@ function handleLoadGuamFcst_(params) {
   return ok_({ data: data });
 }
 
+function handleLoadGuamFcstLog_(params) {
+  const user = authedUser_(getSheet_(), params.token);
+  if (!user) return err_('인증이 만료되었습니다. 다시 로그인해주세요.', 'unauthorized');
+  const sh = getGuamFcstLogSheet_();
+  const last = sh.getLastRow();
+  const out = [];
+  if (last >= 2) {
+    const start = Math.max(2, last - GUAM_FCST_LOG_MAX + 1);
+    sh.getRange(start, 1, last - start + 1, GUAM_FCST_LOG_HEADERS.length).getValues().forEach(function (r) {
+      if (!r[2]) return;
+      out.push({ at: r[0] instanceof Date ? r[0].toISOString() : String(r[0]), by: String(r[1] || ''), key: String(r[2]),
+                 old: (r[3] === '' || r[3] === null) ? null : Number(r[3]), value: (r[4] === '' || r[4] === null) ? null : Number(r[4]),
+                 note: String(r[5] || '') });
+    });
+  }
+  return ok_({ log: out });
+}
+
 // ============================================================================
 // 엔트리포인트
 // ============================================================================
@@ -600,6 +659,7 @@ function doGet(e) {
     if (action === 'export_visits') return handleExportVisits_(p);
     if (action === 'visit_stats') return handleVisitStats_(p);
     if (action === 'load_guam_fcst') return handleLoadGuamFcst_(p);
+    if (action === 'load_guam_fcst_log') return handleLoadGuamFcstLog_(p);
     if (action === 'ping')       return ok_({ pong: true });
     return err_('알 수 없는 action: ' + action, 'bad_request');
   } catch (e) {

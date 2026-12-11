@@ -94,11 +94,27 @@ ul.rules li{margin:2px 0}
       <a href="guam-golf.html">온북·FCST</a>
       <a href="guam-golf-trend.html">예약 추이 (매일·1주)</a>
       <a class="on" href="guam-golf-pace.html">주별 예약 추이 · 리드타임</a>
+      <a href="guam-golf-fcst.html">FCST 변경 추이</a>
       <a href="guam-golf-jj.html">J&amp;J 구조 변경 성과</a>
     </nav>
   </aside>
 
   <main>
+    <section class="card">
+      <h2 id="h-ana"></h2>
+      <p class="sub" id="sub-ana"></p>
+      <p class="insight" id="lead-ana" style="margin:0 0 12px"></p>
+      <div class="tw"><table>
+        <thead id="th-ana"></thead>
+        <tbody id="t-ana"></tbody>
+      </table></div>
+      <h3 style="margin:16px 0 6px;font-size:14.5px">작년 같은 날과 차이가 큰 거래처</h3>
+      <div class="tw"><table>
+        <thead id="th-ana2"></thead>
+        <tbody id="t-ana2"></tbody>
+      </table></div>
+    </section>
+
     <section class="card">
       <h2 id="h-sum">이용월별 요약</h2>
       <p class="sub" id="sub-sum"></p>
@@ -327,7 +343,60 @@ function renderSide(){
     for (const b of $(id).querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.v === v));
   $('sel-cur').style.display = S.metric === 'rev' ? '' : 'none';
 }
-function render(){ renderSide(); renderSum(); renderPace(); renderLead(); renderRules(); }
+// ── 예약 추이 분석 (구분별 · 거래처별, 합계 기준) ─────────────────
+const CAT_ROWS = [16, 21, 22, 40, 47, 58, 61];
+const CAT_NAME = {16:'한국 회원', 21:'한국 개인', 22:'한국 여행사', 40:'일본 개인', 47:'일본 여행사', 58:'기타', 61:'현지'};
+function fullName(r){                       // 한국·일본에 같은 이름(개인·여행사·단체)이 있어 나라를 붙인다
+  if (CAT_NAME[r]) return CAT_NAME[r];
+  const m = META[r]; if (!m) return String(r);
+  let a = m.parent; while (a && ![15, 39].includes(a)) a = META[a] && META[a].parent;
+  return ['개인', '단체', '홈페이지', '여행사'].includes(m.ko) && a ? `${a === 15 ? '한국' : '일본'} ${m.ko}` : m.ko;
+}
+function rowSeries(ym, r, side){
+  const n = P.points[ym].length, out = new Array(n).fill(0);
+  for (let i = 0; i < n; i++) { let s = 0, nul = false; for (const c of courses()) { const x = rec(ym, c, r); const v = x ? x[side][i] : [0, 0]; if (v == null) { nul = true; break; } s += v[K()]; } out[i] = nul ? null : s; }
+  return out;
+}
+function rowFinal(ym, r, key){ let s = 0; for (const c of courses()) { const x = rec(ym, c, r); if (x && x[key]) s += x[key][K()]; } return s; }
+function renderAna(){
+  const ym = S.ym, pts = P.points[ym], past = isPast(ym);
+  const i = past ? pts.length - 1 : nowIdx(ym);
+  const j = Math.max(0, i - 4);                                   // 4주 전 (최근 4주 순증)
+  $('h-ana').textContent = `${ymLabel(ym)} 이용 · 예약 추이 분석`;
+  if (i < 0) { $('sub-ana').textContent = ''; $('lead-ana').textContent = ''; $('t-ana').innerHTML = ''; $('t-ana2').innerHTML = ''; return; }
+  const at = past ? '최종' : `오늘(${md(P.asOf)})`, lyAt = past ? '작년 최종' : `작년 같은 날(${md(pts[i].lyAt)})`;
+  $('sub-ana').textContent = `${where()} · ${unit()} · 올해 ${at} vs ${lyAt} · 최근 4주 = ${pts[j].label} 끝 → ${pts[i].label}${past ? '' : '(오늘)'} · 작년 이후 몫 = 작년 마감 − 작년 같은 날 (작년엔 지금부터 이만큼 더 들어옴)`;
+  const one = r => {
+    const ty = rowSeries(ym, r, 'ty'), ly = rowSeries(ym, r, 'ly'), lf = rowFinal(ym, r, 'lyFinal');
+    return { t: ty[i], l: ly[i], lf, t4: ty[i] != null && ty[j] != null ? ty[i] - ty[j] : null, l4: ly[i] - ly[j], rest: lf - ly[i] };
+  };
+  const tot = one(11), cats = CAT_ROWS.map(r => ({ r, name: fullName(r), ...one(r) }));
+  const gap = tot.t - tot.l;
+  const byGap = cats.filter(x => Math.abs(x.t - x.l) >= 0.5).sort((a, b) => (a.t - a.l) - (b.t - b.l));
+  const worst = byGap.filter(x => x.t - x.l < 0).slice(0, 2), best = byGap.filter(x => x.t - x.l > 0).slice(-1);
+  const sp = tot.l4 > 0 && tot.t4 != null ? tot.t4 / tot.l4 : null;
+  const txtV = v => S.metric === 'rev' ? (S.cur === 'KRW' ? nf1.format(Math.abs(v) * RATE / 1e6) + '백만원' : '$' + nf0.format(Math.round(Math.abs(v)))) : nf0.format(Math.round(Math.abs(v))) + '명';
+  let lead = `<b>${past ? '최종' : '지금'}</b> ${lyAt}보다 ${gap >= 0 ? '▲' : '▼'}${txtV(gap)} (${tot.l ? (gap >= 0 ? '▲' : '▼') + nf0.format(Math.abs(gap / tot.l * 100)) + '%' : '—'})`;
+  if (worst.length) lead += ` · 차이가 큰 구분 ${worst.map(x => `${x.name} ▼${txtV(x.t - x.l)}`).join(', ')}`;
+  if (best.length) lead += ` · 늘어난 구분 ${best.map(x => `${x.name} ▲${txtV(x.t - x.l)}`).join(', ')}`;
+  if (!past && sp != null) lead += ` · 최근 4주 예약 속도는 작년의 ${nf0.format(sp * 100)}%`;
+  if (!past && tot.lf) lead += ` · 작년엔 이 시점 이후 ${txtV(tot.rest)}(최종의 ${nf0.format(tot.rest / tot.lf * 100)}%)이 더 들어옴`;
+  $('lead-ana').innerHTML = lead;
+  $('th-ana').innerHTML = `<tr><th>구분</th><th class="gap">올해</th><th>작년 같은 날</th><th>차이</th><th>전년비</th><th class="gap">확보율 올해</th><th>확보율 작년</th><th class="gap">최근 4주 올해</th><th>최근 4주 작년</th><th class="gap">작년 이후 몫</th><th>작년 마감</th></tr>`;
+  const tr = (x, cls) => `<tr${cls ? ` class="${cls}"` : ''}><td>${x.name}</td><td class="gap">${val(x.t)}</td><td>${val(x.l)}</td><td>${x.t == null ? NA : delta(x.t - x.l)}</td><td>${growth(x.t, x.l)}</td>` +
+    `<td class="gap">${past ? '' : pct(x.t, x.lf)}</td><td>${past ? '' : pct(x.l, x.lf)}</td><td class="gap">${past ? '' : delta(x.t4)}</td><td>${past ? '' : delta(x.l4)}</td>` +
+    `<td class="gap">${past ? '' : val(x.rest)}</td><td>${val(x.lf)}</td></tr>`;
+  $('t-ana').innerHTML = cats.filter(x => x.t || x.l || x.lf).map(x => tr(x)).join('') + tr({ name: '합계', ...tot }, 'lv0');
+  // 거래처 (잎 행) — 작년 같은 날 대비 차이 큰 순: 줄어든 5곳 + 늘어난 3곳
+  const leaves = P.rowsMeta.filter(m => m.leaf && !m.dup && !m.merged && ![13, 14].includes(m.row));
+  const pr = leaves.map(m => ({ r: m.row, name: fullName(m.row), ...one(m.row) })).filter(x => x.t != null && Math.abs(x.t - x.l) >= 0.5);
+  const down = pr.slice().sort((a, b) => (a.t - a.l) - (b.t - b.l)).filter(x => x.t - x.l < 0).slice(0, 5);
+  const up = pr.slice().sort((a, b) => (b.t - b.l) - (a.t - a.l)).filter(x => x.t - x.l > 0).slice(0, 3);
+  $('th-ana2').innerHTML = `<tr><th>거래처</th><th class="gap">올해</th><th>작년 같은 날</th><th>차이</th><th>전년비</th><th class="gap">최근 4주 올해</th><th>최근 4주 작년</th><th class="gap">작년 마감</th></tr>`;
+  const tr2 = x => `<tr><td>${x.name}</td><td class="gap">${val(x.t)}</td><td>${val(x.l)}</td><td>${delta(x.t - x.l)}</td><td>${growth(x.t, x.l)}</td><td class="gap">${past ? '' : delta(x.t4)}</td><td>${past ? '' : delta(x.l4)}</td><td class="gap">${val(x.lf)}</td></tr>`;
+  $('t-ana2').innerHTML = (down.length ? `<tr class="lv1"><td colspan="8">줄어든 곳</td></tr>` + down.map(tr2).join('') : '') + (up.length ? `<tr class="lv1"><td colspan="8">늘어난 곳</td></tr>` + up.map(tr2).join('') : '') || '<tr><td colspan="8">차이 나는 거래처가 없어요</td></tr>';
+}
+function render(){ renderSide(); renderAna(); renderSum(); renderPace(); renderLead(); renderRules(); }
 function seg(id, fn){ $(id).addEventListener('click', e => { const b = e.target.closest('button[data-v]'); if (b) { fn(b.dataset.v); render(); } }); }
 seg('sel-course', v => { S.course = v; });
 seg('sel-month', v => { S.ym = v; });

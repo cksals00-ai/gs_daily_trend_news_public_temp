@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta name="auth-required" content="executive">
+<script src="./js/auth.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>괌 골프 FCST 변경 추이 | GS</title>
+<style>
+:root{color-scheme:dark;--bg:#16191f;--panel:#1f232b;--panel2:#262b35;--line:#363d4a;--fg:#f3f4f6;--muted:#a3abb9;--gold:#e6b970;--up:#4fd1a1;--down:#ff8b7e;--blue:#7cb4ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",system-ui,sans-serif}
+a{color:var(--gold)}
+header.top{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:12px 24px;background:#11141a;border-bottom:1px solid var(--line)}
+header.top h1{margin:0;font-size:20px;letter-spacing:-.02em}
+header.top .back{color:var(--muted);text-decoration:none;font-size:13px}
+header.top .stamp{color:var(--muted);font-size:12.5px;margin-left:auto}
+.layout{display:grid;grid-template-columns:250px minmax(0,1fr);gap:20px;padding:20px 24px 80px;max-width:1500px;margin:0 auto}
+aside.side{display:flex;flex-direction:column;gap:14px;position:sticky;top:12px;align-self:start}
+.side-box{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
+.side-box h2{margin:0 0 8px;font-size:12px;color:var(--muted);font-weight:600;letter-spacing:.02em}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg button{flex:1 1 auto;min-width:0;background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:7px;padding:7px 9px;font:inherit;font-size:13px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--gold);color:#1b1306;border-color:var(--gold);font-weight:700}
+.side-box small{display:block;color:var(--muted);font-size:11.5px;margin-top:6px}
+select{width:100%;background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:7px;padding:7px 8px;font:inherit;font-size:13px}
+.menu a{display:block;padding:7px 9px;border-radius:7px;color:var(--fg);text-decoration:none;font-size:13.5px}
+.menu a.on{background:var(--panel2);color:var(--gold);font-weight:700}
+main{min-width:0;display:flex;flex-direction:column;gap:22px}
+section.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+.card h2{margin:0 0 4px;font-size:17px}
+.card .sub{color:var(--muted);font-size:12.5px;margin:0 0 12px}
+.tw{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:7px 9px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+thead th{color:var(--muted);font-weight:600;font-size:12.5px;background:var(--panel2);position:sticky;top:0}
+th:first-child,td:first-child{text-align:left}
+th.now,td.now{background:#2e2712}
+tr.lv0 td{background:#2e2712;font-weight:700}
+tr.lv1 td{background:#182a40;font-weight:700}
+td.name{white-space:normal;min-width:150px}
+td.note{white-space:normal;min-width:180px;text-align:left}
+.gap{border-left:2px solid #4a5263}
+.up{color:var(--up)}.down{color:var(--down)}.na{color:#6b7280}
+.msg{margin:10px 0 0;font-size:13px}
+.lead{margin:0 0 10px;font-size:14px}
+.lead b{color:var(--gold)}
+#chart{width:100%;height:auto;display:block;margin-top:14px}
+ul.rules{margin:4px 0 0;padding-left:18px;font-size:13px}
+ul.rules li{margin:2px 0}
+@media(max-width:900px){.layout{grid-template-columns:1fr;padding:12px}aside.side{position:static}header.top .stamp{margin-left:0}}
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="back" href="guam-golf.html">← 괌 골프 온북·FCST</a>
+  <h1>괌 골프 FCST 변경 추이</h1>
+  <span class="stamp" id="stamp">불러오는 중…</span>
+</header>
+<div class="layout">
+  <aside class="side">
+    <section class="side-box">
+      <h2>골프장</h2>
+      <div class="seg" id="sel-course">
+        <button type="button" data-v="" aria-pressed="true">전체</button>
+        <button type="button" data-v="망길라오" aria-pressed="false">망길라오</button>
+        <button type="button" data-v="탈로포포" aria-pressed="false">탈로포포</button>
+      </div>
+    </section>
+    <section class="side-box">
+      <h2>이용월</h2>
+      <div class="seg" id="sel-month"></div>
+    </section>
+    <section class="side-box">
+      <h2>구분 · 거래처</h2>
+      <select id="sel-row" aria-label="구분 · 거래처"></select>
+    </section>
+    <section class="side-box">
+      <h2>통화</h2>
+      <div class="seg" id="sel-cur">
+        <button type="button" data-v="KRW" aria-pressed="true">원화</button>
+        <button type="button" data-v="USD" aria-pressed="false">달러</button>
+      </div>
+      <small>원화 = 1 USD 1,480원 고정 · 백만원 · FCST는 매출 기준</small>
+    </section>
+    <nav class="side-box menu">
+      <h2>메뉴</h2>
+      <a href="guam-golf.html">온북·FCST</a>
+      <a href="guam-golf-trend.html">예약 추이 (매일·1주)</a>
+      <a href="guam-golf-pace.html">주별 예약 추이 · 리드타임</a>
+      <a class="on" href="guam-golf-fcst.html">FCST 변경 추이</a>
+      <a href="guam-golf-jj.html">J&amp;J 구조 변경 성과</a>
+    </nav>
+  </aside>
+
+  <main>
+    <section class="card">
+      <h2 id="h-trend"></h2>
+      <p class="sub" id="sub-trend"></p>
+      <p class="lead" id="lead"></p>
+      <div class="tw"><table>
+        <thead id="th-trend"></thead>
+        <tbody id="t-trend"></tbody>
+      </table></div>
+      <svg id="chart" viewBox="0 0 960 320" role="img" aria-label="FCST 주별 변화 그래프"></svg>
+    </section>
+
+    <section class="card">
+      <h2 id="h-why"></h2>
+      <p class="sub" id="sub-why"></p>
+      <div class="tw"><table>
+        <thead id="th-why"></thead>
+        <tbody id="t-why"></tbody>
+      </table></div>
+    </section>
+
+    <section class="card">
+      <h2 id="h-log">저장한 FCST 변경 기록</h2>
+      <p class="sub" id="sub-log"></p>
+      <div class="tw"><table>
+        <thead><tr><th>저장한 때</th><th>저장한 사람</th><th>이용월</th><th>골프장</th><th>구분 · 거래처</th><th class="gap">이전</th><th>새 값</th><th>변화</th><th>사유</th></tr></thead>
+        <tbody id="t-log"></tbody>
+      </table></div>
+      <p class="msg" id="log-msg"></p>
+    </section>
+
+    <section class="card">
+      <h2>계산 방법</h2>
+      <ul class="rules" id="rules"></ul>
+    </section>
+  </main>
+</div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const RATE = 1480;
+const CAT_ROWS = [16, 21, 22, 40, 47, 58, 61];
+const CAT_NAME = {16:'한국 회원', 21:'한국 개인', 22:'한국 여행사', 40:'일본 개인', 47:'일본 여행사', 58:'기타', 61:'현지'};
+const MIN_LY = 20;          // 작년 같은 날 예약이 이보다 적으면 아웃바운드 배수 (온북·FCST 화면과 같은 규칙)
+let P = null, D = null;
+let SAVED = {}, LOGBY = {}, LOG = [], logState = 'loading';
+const S = { course:'', ym:null, row:11, cur:'KRW' };
+const nf0 = new Intl.NumberFormat('ko-KR', {maximumFractionDigits:0});
+const nf1 = new Intl.NumberFormat('ko-KR', {minimumFractionDigits:1, maximumFractionDigits:1});
+const NA = '<span class="na">—</span>';
+const ymLabel = ym => `${ym.slice(2,4)}년 ${Number(ym.slice(5))}월`;
+const md = iso => `${Number(iso.slice(5,7))}/${Number(iso.slice(8,10))}`;
+const COURSES = ['망길라오', '탈로포포'];
+const courses = () => S.course ? [S.course] : COURSES;
+const where = () => S.course || '망길라오+탈로포포';
+const unit = () => S.cur === 'KRW' ? '백만원' : 'USD';
+const money = v => v == null ? NA : S.cur === 'KRW' ? nf1.format(v * RATE / 1e6) : '$' + nf0.format(Math.round(v));
+const moneyTxt = v => v == null ? '—' : S.cur === 'KRW' ? nf1.format(v * RATE / 1e6) + '백만원' : '$' + nf0.format(Math.round(v));
+function delta(v){
+  if (v == null) return NA;
+  const a = Math.abs(v), body = S.cur === 'KRW' ? nf1.format(a * RATE / 1e6) : '$' + nf0.format(Math.round(a));
+  if (Math.round(S.cur === 'KRW' ? a * RATE / 1e5 : a) === 0) return '0';
+  return `<span class="${v > 0 ? 'up' : 'down'}">${v > 0 ? '▲' : '▼'}${body}</span>`;
+}
+const pct = (a, b) => a == null || !b ? NA : nf0.format(a / b * 100) + '%';
+
+// ── 자료 ──────────────────────────────────────────────────
+const R = {}, META = {}, LEAVES = {}, CAT_OF = {};
+const rec = (ym, c, r) => R[`${ym}|${c}|${r}`];
+function cell(ym, c, r){ return (D.rows.find(x => x.month === ym && x.course === c && x.row === r) || {}); }
+function buildTree(){
+  for (const m of P.rowsMeta) META[m.row] = m;
+  for (const m of P.rowsMeta) {
+    let a = m.row; while (a && !CAT_ROWS.includes(a)) a = META[a] && META[a].parent;
+    CAT_OF[m.row] = a || null;
+  }
+  const isLeaf = m => m.leaf && !m.dup && !m.merged && ![13, 14].includes(m.row) && CAT_OF[m.row];
+  for (const m of P.rowsMeta) {
+    if (!isLeaf(m)) continue;
+    let a = m.row;
+    while (a) { (LEAVES[a] = LEAVES[a] || []).push(m.row); a = META[a] && META[a].parent; }
+  }
+  (LEAVES[13] = LEAVES[13] || []).push(...(LEAVES[61] || []));
+}
+// 그 시점 저장값 (서버 변경 기록 → 없으면 지금 저장값이 그 시점 전에 저장됐으면 그 값)
+function savedAt(key, t){
+  const es = LOGBY[key];
+  if (es && es.length) {
+    let v;
+    for (const e of es) { if (new Date(e.at) <= t) v = e.value; else break; }
+    return v == null ? undefined : v;
+  }
+  const s = SAVED[key];
+  if (s && s.updated_at && new Date(s.updated_at) <= t) return s.value;
+  return undefined;
+}
+// 배수 (작년 마감 ÷ 작년 같은 날) — 그 주 시점 기준
+function mult(ym, c, cr, i){
+  const x = rec(ym, c, cr);
+  if (!x) return null;
+  const lo = x.ly[i], lf = x.lyFinal;
+  return lo && lo[0] >= MIN_LY && lo[1] > 0 ? lf[1] / lo[1] : null;
+}
+// 한 시점의 행 FCST: 잎 행마다 저장값 → 없으면 추천(온북 × (1 + (배수−1) × 반영률))
+function fcstAt(ym, row, i, t, useSaved){
+  let sug = 0, rep = 0, otb = 0;
+  for (const c of courses()) {
+    const base = mult(ym, c, 12, i) || 1;
+    for (const leaf of (LEAVES[row] || [])) {
+      const x = rec(ym, c, leaf);
+      const o = x && x.ty[i] ? x.ty[i][1] : 0;
+      const cr = CAT_OF[leaf], mu = mult(ym, c, cr, i) || base;
+      const rateV = savedAt(`${ym}|${c}|${900 + cr}`, t);
+      const rt = rateV == null ? 1 : rateV / 100;
+      const s = o * (1 + (mu - 1) * rt);
+      const sv = useSaved ? savedAt(`${ym}|${c}|${leaf}`, t) : undefined;
+      sug += s; rep += sv == null ? s : sv; otb += o;
+    }
+  }
+  return { sug, rep, otb };
+}
+function pointTime(p){ return p.state === 'now' ? new Date() : new Date(`${p.end}T23:59:59+09:00`); }
+
+// ── 주별 변화 표·그래프 ─────────────────────────────────────
+function series(){
+  const ym = S.ym, pts = P.points[ym];
+  const n = pts.findIndex(p => p.state === 'now');
+  const upto = n >= 0 ? n : pts.length - 1;
+  const out = [];
+  for (let i = 0; i <= upto; i++) {
+    if (pts[i].state === 'future') break;
+    const t = pointTime(pts[i]);
+    out.push({ i, p: pts[i], ...fcstAt(ym, S.row, i, t, true) });
+  }
+  return out;
+}
+function budget(){
+  let s = 0, any = false;
+  for (const c of courses()) { const v = cell(S.ym, c, S.row).budgetRev; if (v != null) { s += v; any = true; } }
+  return any ? s : null;
+}
+function lyFinal(){
+  let s = 0; for (const c of courses()) { const x = rec(S.ym, c, S.row); if (x) s += x.lyFinal[1]; } return s;
+}
+function renderTrend(){
+  const ym = S.ym, sr = series(), bud = budget(), lf = lyFinal(), nm = META[S.row] ? META[S.row].ko : S.row;
+  $('h-trend').textContent = `${ymLabel(ym)} 이용 · FCST 주별 변화 · ${nm}`;
+  $('sub-trend').textContent = `${where()} · 매출 ${unit()} · 각 주 마지막 날 기준(이번 주는 오늘) · 추천 = 그 시점 온북 × 작년 같은 날 → 마감 배수 · 보고 FCST = 그때 저장값이 있으면 저장값, 없으면 추천`;
+  if (!sr.length) { $('t-trend').innerHTML = ''; $('th-trend').innerHTML = ''; $('chart').innerHTML = ''; $('lead').textContent = ''; return; }
+  const last = sr[sr.length - 1], prev = sr.length > 1 ? sr[sr.length - 2] : null, first = sr[0];
+  $('lead').innerHTML = `지금 보고 FCST <b>${moneyTxt(last.rep)}</b>` + (prev ? ` · 지난주보다 ${deltaTxt(last.rep - prev.rep)}` : '') +
+    ` · ${first.p.label} 대비 ${deltaTxt(last.rep - first.rep)}` + (bud ? ` · 목표 대비 ${nf0.format(last.rep / bud * 100)}%` : '') + (lf ? ` · 작년 마감 대비 ${nf0.format(last.rep / lf * 100)}%` : '');
+  const ni = sr.length - 1;
+  $('th-trend').innerHTML = '<tr><th>구분</th>' + sr.map((x, k) => `<th class="${k === ni && x.p.state === 'now' ? 'now' : ''}">${x.p.label}${x.p.state === 'now' ? `<br>(${md(P.asOf)})` : ''}</th>`).join('') + '<th class="gap">목표</th><th>작년 마감</th></tr>';
+  const row = (lab, f, cls, tail) => `<tr${cls ? ` class="${cls}"` : ''}><td class="name">${lab}</td>${sr.map((x, k) => `<td class="${k === ni && x.p.state === 'now' ? 'now' : ''}">${f(x, k)}</td>`).join('')}${tail || '<td class="gap"></td><td></td>'}</tr>`;
+  $('t-trend').innerHTML = [
+    row('보고 FCST (저장값 반영)', x => money(x.rep), 'lv0', `<td class="gap">${money(bud)}</td><td>${money(lf)}</td>`),
+    row('그 주 변화', (x, k) => k ? delta(x.rep - sr[k - 1].rep) : ''),
+    row('추천 FCST (자동)', x => money(x.sug)),
+    row('저장값으로 바꾼 몫', x => Math.abs(x.rep - x.sug) < 0.5 ? '0' : delta(x.rep - x.sug)),
+    row('온북', x => money(x.otb), 'lv1'),
+    row('목표 대비 (보고 FCST)', x => pct(x.rep, bud)),
+    row('작년 마감 대비 (보고 FCST)', x => pct(x.rep, lf)),
+  ].join('');
+  drawChart(sr, bud, lf);
+}
+function deltaTxt(v){ if (v == null) return '—'; const a = Math.abs(v); const s = S.cur === 'KRW' ? nf1.format(a * RATE / 1e6) + '백만원' : '$' + nf0.format(Math.round(a)); return (v >= 0 ? '▲' : '▼') + s; }
+function drawChart(sr, bud, lf){
+  const W = 960, H = 320, m = {l:76, r:24, t:34, b:46};
+  const vals = sr.flatMap(x => [x.rep, x.sug, x.otb]).concat([bud, lf]).filter(v => v != null);
+  const max = Math.max(1, ...vals) * 1.08;
+  const X = k => m.l + (W - m.l - m.r) * (sr.length === 1 ? 0.5 : k / (sr.length - 1));
+  const Y = v => H - m.b - (H - m.t - m.b) * (v / max);
+  const fmt = v => S.cur === 'KRW' ? nf1.format(v * RATE / 1e6) : '$' + nf0.format(Math.round(v));
+  let g = '';
+  for (let k = 0; k <= 4; k++) { const v = max / 1.08 * k / 4, yy = Y(v); g += `<line x1="${m.l}" x2="${W - m.r}" y1="${yy}" y2="${yy}" stroke="#363d4a"/><text x="${m.l - 8}" y="${yy + 4}" text-anchor="end" font-size="11" fill="#a3abb9">${fmt(v)}</text>`; }
+  sr.forEach((x, k) => { g += `<text x="${X(k)}" y="${H - m.b + 18}" text-anchor="middle" font-size="11" fill="#a3abb9">${x.p.label}</text>`; });
+  const hline = (v, color, label, dash) => v == null ? '' : `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="${color}" stroke-dasharray="${dash}"/><text x="${W - m.r}" y="${Y(v) - 6}" text-anchor="end" font-size="11" fill="${color}">${label} ${fmt(v)}</text>`;
+  g += hline(bud, '#4fd1a1', '목표', '6 4') + hline(lf, '#7cb4ff', '작년 마감', '2 5');
+  const path = f => sr.map((x, k) => `${X(k)},${Y(f(x))}`).join(' ');
+  g += `<polyline points="${path(x => x.otb)}" fill="none" stroke="#8b93a3" stroke-width="2"/>`;
+  g += `<polyline points="${path(x => x.sug)}" fill="none" stroke="#e6b970" stroke-width="2" stroke-dasharray="6 4"/>`;
+  g += `<polyline points="${path(x => x.rep)}" fill="none" stroke="#e6b970" stroke-width="3"/>`;
+  sr.forEach((x, k) => { g += `<circle cx="${X(k)}" cy="${Y(x.rep)}" r="4" fill="#e6b970"><title>${x.p.label} 보고 FCST ${fmt(x.rep)} · 추천 ${fmt(x.sug)} · 온북 ${fmt(x.otb)}</title></circle>`; });
+  const l = sr[sr.length - 1];
+  g += `<text x="${X(sr.length - 1)}" y="${Y(l.rep) - 10}" text-anchor="middle" font-size="12" font-weight="700" fill="#e6b970">${fmt(l.rep)}</text>`;
+  g += `<g font-size="12"><line x1="${m.l}" x2="${m.l + 22}" y1="14" y2="14" stroke="#e6b970" stroke-width="3"/><text x="${m.l + 28}" y="18" fill="#f3f4f6">보고 FCST</text>` +
+       `<line x1="${m.l + 104}" x2="${m.l + 126}" y1="14" y2="14" stroke="#e6b970" stroke-width="2" stroke-dasharray="6 4"/><text x="${m.l + 132}" y="18" fill="#f3f4f6">추천 FCST</text>` +
+       `<line x1="${m.l + 214}" x2="${m.l + 236}" y1="14" y2="14" stroke="#8b93a3" stroke-width="2"/><text x="${m.l + 242}" y="18" fill="#f3f4f6">온북</text></g>`;
+  $('chart').innerHTML = g;
+}
+
+// ── 이번 주에 왜 바뀌었나 (구분별) ─────────────────────────
+function renderWhy(){
+  const ym = S.ym, sr = series();
+  $('h-why').textContent = `${ymLabel(ym)} 이용 · 지난주 → 이번 주 FCST가 바뀐 이유 · 구분별`;
+  if (sr.length < 2) { $('sub-why').textContent = '비교할 지난주 자료가 없어요'; $('th-why').innerHTML = ''; $('t-why').innerHTML = ''; return; }
+  const a = sr[sr.length - 2], b = sr[sr.length - 1], ta = pointTime(a.p), tb = pointTime(b.p);
+  $('sub-why').textContent = `${where()} · 매출 ${unit()} · ${a.p.label} → ${b.p.label}${b.p.state === 'now' ? `(오늘 ${md(P.asOf)})` : ''} · 예약이 늘어서 = 온북 변화 × 지난주 배수 · 작년 흐름 = 배수가 바뀐 몫 · 저장값 = 그 사이 저장·변경한 몫`;
+  $('th-why').innerHTML = '<tr><th>구분</th><th class="gap">지난주 보고 FCST</th><th>이번 주</th><th>변화</th><th class="gap">예약이 늘어서</th><th>작년 흐름(배수)이 바뀌어서</th><th>저장값 바꿔서</th></tr>';
+  const rows = [];
+  const tot = { fa:0, fb:0, d1:0, d2:0, d3:0 };
+  for (const cr of CAT_ROWS) {
+    if (!(LEAVES[S.row] || []).some(l => CAT_OF[l] === cr)) continue;
+    let fa = 0, fb = 0, d1 = 0, d2 = 0, d3 = 0;
+    for (const c of courses()) {
+      const base_a = mult(ym, c, 12, a.i) || 1, base_b = mult(ym, c, 12, b.i) || 1;
+      for (const leaf of (LEAVES[S.row] || []).filter(l => CAT_OF[l] === cr)) {
+        const x = rec(ym, c, leaf);
+        const oa = x && x.ty[a.i] ? x.ty[a.i][1] : 0, ob = x && x.ty[b.i] ? x.ty[b.i][1] : 0;
+        const ma = mult(ym, c, cr, a.i) || base_a, mb = mult(ym, c, cr, b.i) || base_b;
+        const ra = savedAt(`${ym}|${c}|${900 + cr}`, ta), rb = savedAt(`${ym}|${c}|${900 + cr}`, tb);
+        const ka = 1 + (ma - 1) * (ra == null ? 1 : ra / 100), kb = 1 + (mb - 1) * (rb == null ? 1 : rb / 100);
+        const sa = oa * ka, sb = ob * kb;
+        const va = savedAt(`${ym}|${c}|${leaf}`, ta), vb = savedAt(`${ym}|${c}|${leaf}`, tb);
+        const pa = va == null ? sa : va, pb = vb == null ? sb : vb;
+        fa += pa; fb += pb;
+        if (va == null && vb == null) { d1 += (ob - oa) * ka; d2 += ob * (kb - ka); }
+        else d3 += pb - pa;
+      }
+    }
+    tot.fa += fa; tot.fb += fb; tot.d1 += d1; tot.d2 += d2; tot.d3 += d3;
+    rows.push(`<tr><td class="name">${CAT_NAME[cr]}</td><td class="gap">${money(fa)}</td><td>${money(fb)}</td><td>${delta(fb - fa)}</td><td class="gap">${delta(d1)}</td><td>${delta(d2)}</td><td>${delta(d3)}</td></tr>`);
+  }
+  rows.push(`<tr class="lv0"><td class="name">합계</td><td class="gap">${money(tot.fa)}</td><td>${money(tot.fb)}</td><td>${delta(tot.fb - tot.fa)}</td><td class="gap">${delta(tot.d1)}</td><td>${delta(tot.d2)}</td><td>${delta(tot.d3)}</td></tr>`);
+  $('t-why').innerHTML = rows.join('');
+}
+
+// ── 저장 변경 기록 ─────────────────────────────────────────
+function renderLog(){
+  const sub = $('sub-log'), msg = $('log-msg');
+  if (logState === 'loading') { sub.textContent = '서버에서 불러오는 중…'; $('t-log').innerHTML = ''; return; }
+  if (logState !== 'ok') { sub.textContent = ''; msg.textContent = logState; $('t-log').innerHTML = ''; return; }
+  msg.textContent = '';
+  sub.textContent = `${ymLabel(S.ym)} · ${where()} · 매출 ${unit()} · 최근 순 · 이전값이 빈 줄 = 처음 저장(기록을 시작한 12/11 전에 저장된 값 포함) · 반영률은 %`;
+  const list = LOG.filter(e => e.key.startsWith(S.ym + '|') && (!S.course || e.key.split('|')[1] === S.course)).slice().reverse();
+  const kst = iso => { const d = new Date(iso); const k = new Date(d.getTime() + 9 * 3600e3); return `${k.getUTCMonth() + 1}/${k.getUTCDate()} ${String(k.getUTCHours()).padStart(2, '0')}:${String(k.getUTCMinutes()).padStart(2, '0')}`; };
+  $('t-log').innerHTML = list.length ? list.map(e => {
+    const [ym, c, rs] = e.key.split('|'), r = Number(rs);
+    const isRate = r >= 900, isBud = r >= 600 && r < 900;
+    const base = isRate ? r - 900 : isBud ? r - 600 : r;
+    const name = (META[base] ? META[base].ko : base) + (isRate ? ' · 반영률' : isBud ? ' · 목표' : '');
+    const show = v => v == null ? NA : isRate ? nf0.format(v) + '%' : money(v);
+    const dv = e.old == null || e.value == null ? null : e.value - e.old;
+    return `<tr><td>${kst(e.at)}</td><td>${(e.by || '').split('@')[0]}</td><td>${ymLabel(ym)}</td><td>${c}</td><td class="name">${name}</td>` +
+      `<td class="gap">${e.old == null ? '<span class="na">처음 저장</span>' : show(e.old)}</td><td>${e.value == null ? '추천으로 되돌림' : show(e.value)}</td>` +
+      `<td>${dv == null ? '' : isRate ? (dv >= 0 ? '▲' : '▼') + nf0.format(Math.abs(dv)) + '%p' : delta(dv)}</td><td class="note">${(e.note || '').replace(/[<>&]/g, ch => ({'<':'&lt;','>':'&gt;','&':'&amp;'})[ch])}</td></tr>`;
+  }).join('') : '<tr><td colspan="9">이 달에 저장한 기록이 아직 없어요</td></tr>';
+}
+
+function renderRules(){
+  $('rules').innerHTML = [
+    '추천 FCST = 그 주 온북 × (1 + (배수 − 1) × 반영률) — 온북·FCST 화면과 같은 식. 배수 = 작년 마감 ÷ 작년 같은 날 온북(구분·골프장별, 작년 같은 날 20명 미만이면 아웃바운드 배수).',
+    '지난 주의 온북·배수는 예약 생성·취소 시각으로 그때 상태를 다시 계산해요 — 오늘 시점 값은 온북·FCST 화면과 같아요.',
+    '보고 FCST = 그 시점에 저장돼 있던 FCST(거래처별) + 저장값이 없는 거래처는 추천. 반영률도 그 시점 저장값(없으면 100%).',
+    '저장 변경 기록은 서버에 12/11부터 쌓여요. 그 전에 저장한 값은 마지막으로 저장한 때부터 반영돼요(그 전 변경 이력은 없음).',
+    '목표 = 온북·FCST 화면의 목표(거래처는 배분값) · 작년 마감 = 작년 같은 달 최종 실적.',
+  ].map(x => `<li>${x}</li>`).join('');
+}
+
+function renderSide(){
+  $('sel-month').innerHTML = P.liveMonths.map(ym => `<button type="button" data-v="${ym}" aria-pressed="${ym === S.ym}">${ymLabel(ym)}</button>`).join('');
+  for (const [id, v] of [['sel-course', S.course], ['sel-cur', S.cur]])
+    for (const b of $(id).querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.v === v));
+}
+function render(){ renderSide(); renderTrend(); renderWhy(); renderLog(); renderRules(); }
+function seg(id, fn){ $(id).addEventListener('click', e => { const b = e.target.closest('button[data-v]'); if (b) { fn(b.dataset.v); render(); } }); }
+seg('sel-course', v => { S.course = v; });
+seg('sel-month', v => { S.ym = v; });
+seg('sel-cur', v => { S.cur = v; });
+$('sel-row').addEventListener('change', e => { S.row = Number(e.target.value); render(); });
+
+async function api(action){
+  const url = window.GSNAuth && GSNAuth.getApiUrl(), t = window.GSNAuth && GSNAuth.getToken();
+  if (!url || !t) throw new Error('로그인이 필요해요');
+  const j = await fetch(url + '?action=' + action + '&token=' + encodeURIComponent(t)).then(r => r.json());
+  if (!j || j.status !== 'ok') throw new Error((j && j.message) || '서버 오류');
+  return j;
+}
+async function loadServer(){
+  try {
+    const [a, b] = await Promise.all([api('load_guam_fcst'), api('load_guam_fcst_log')]);
+    SAVED = {}; for (const [k, x] of Object.entries(a.data || {})) SAVED[k] = { value: Number(x.value), updated_at: x.updated_at, updated_by: x.updated_by, note: x.note };
+    LOG = (b.log || []).filter(e => e.key).sort((x, y) => new Date(x.at) - new Date(y.at));
+    LOGBY = {}; for (const e of LOG) (LOGBY[e.key] = LOGBY[e.key] || []).push(e);
+    logState = 'ok';
+  } catch (e) { logState = '저장 기록을 불러오지 못했어요: ' + e.message + ' — 추천 FCST 추이만 보여요.'; }
+  render();
+}
+
+(async function init(){
+  const t = Date.now();
+  [P, D] = await Promise.all([
+    fetch('data/guam/guam_golf_pace.json?t=' + t).then(r => r.json()),
+    fetch('data/guam/guam_golf.json?t=' + t).then(r => r.json()),
+  ]);
+  for (const x of P.rows) R[`${x.month}|${x.course}|${x.row}`] = x;
+  buildTree();
+  const dep = m => [61, 62, 63].includes(m.row) ? m.depth - 1 : m.depth;
+  $('sel-row').innerHTML = P.rowsMeta.filter(m => !m.dup && !m.merged && m.row !== 13 && LEAVES[m.row])
+    .map(m => `<option value="${m.row}"${m.row === S.row ? ' selected' : ''}>${'　'.repeat(Math.max(0, dep(m)))}${m.ko}</option>`).join('');
+  S.ym = P.liveMonths.find(m => m >= P.curMonth) || P.liveMonths[0];
+  $('stamp').textContent = `예약 추출 ${P.extractedAt} · 매일 갱신`;
+  render();
+  loadServer();
+})().catch(e => { $('stamp').textContent = '자료를 불러오지 못했어요: ' + e.message; });
+</script>
+<script src="./js/guam-table-freeze.js"></script>
+<script src="./js/visit-log.js"></script>
+<script src="./js/menu-visibility.js"></script>
+</body>
+</html>
