@@ -16,6 +16,12 @@ FILES=(docs/data/guam/guam_golf.json docs/data/guam/guam_golf_daily.json docs/da
 
 log "=== 괌 온북 갱신 시작 ==="
 SRC_DIR="$HOME/Documents/SONO_GUAM_DB/05_analysis/daily_partner"
+# 원천 SONO_GUAM_DB 는 외장하드(맥북프로26)로 가는 바로가기 — 연결이 안 돼 있으면 먼저 알린다
+LINK_TO="$(readlink "$HOME/Documents/SONO_GUAM_DB" 2>/dev/null)"
+if [ -n "$LINK_TO" ] && [ ! -d "$LINK_TO" ]; then
+  log "❌ 외장하드 연결 안 됨 — 원천 폴더 $LINK_TO 가 보이지 않음 (외장하드를 연결하면 다음 자동 반영 때 따라잡음, 사이트는 이전 자료 유지)"
+  exit 1
+fi
 if ! "$PY" scripts/build_guam_golf.py >> "$LOG_FILE" 2>&1; then
   log "❌ 데이터 생성 실패 — 사이트는 이전 자료 유지 (보이는 날짜 폴더 $(ls -d "$SRC_DIR"/20??-??-?? 2>/dev/null | wc -l | tr -d ' ')개 · 문서 폴더 접근 권한/폴더 확인)"
   exit 1
