@@ -3,6 +3,7 @@
 <head>
 <meta name="auth-required" content="executive">
 <script src="./js/auth.js"></script>
+<script src="./js/guam-stamp.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>괌 골프 예약 추이 (매일·1주) | GS</title>
@@ -213,7 +214,7 @@ function fc(ym, r){ let s = 0, any = false; for (const c of courses()) { const v
 
 // ── 요약: 이용월별 ──────────────────────────────────────────
 function renderSummary(){
-  const t0 = T.dates[T.dates.length - 1].slice(5).replace('-', '/'), t7 = T.dates[T.dates.length - 8].slice(5).replace('-', '/');
+  const t0 = guamDateLabel(T.extractedAt), t7 = guamDateLabel(T.dates[T.dates.length - 8]);
   $('sub-sum').textContent = `${S.course || '망길라오+탈로포포'} · 합계 기준 · 1주 증감 = ${t0} 온북 − ${t7} 온북 · 작년 같은 날 = 작년 ${t0} 온북`;
   $('th-sum').innerHTML = `<tr class="band"><th rowspan="2">이용월</th><th colspan="3">인원 (PAX)</th><th colspan="3">매출 (${unitRev()})</th><th colspan="2">작년 같은 날 대비</th></tr>
     <tr><th class="wk">${t0} 온북</th><th>1주 증감</th><th>${t7} 온북</th><th class="wk">${t0} 온북</th><th>1주 증감</th><th>${t7} 온북</th><th>인원</th><th>매출</th></tr>`;
@@ -314,7 +315,7 @@ async function loadSaved(){
   for (const x of T.rows) DIDX[`${x.month}|${x.course}|${x.row}`] = x;
   for (const m of D.rowsMeta) if (m.parent && !m.merged) (kids[m.parent] = kids[m.parent] || []).push(m.row);
   S.ym = D.liveMonths.find(m => m >= D.asOf.slice(0, 7)) || D.liveMonths[0];
-  $('stamp').textContent = `예약 추출 ${T.extractedAt} · 매일 갱신`;
+  guamStamp($('stamp'), T.extractedAt, T.builtAt);
   render();
   loadSaved();
 })().catch(e => { $('stamp').textContent = '자료를 불러오지 못했어요: ' + e.message; });

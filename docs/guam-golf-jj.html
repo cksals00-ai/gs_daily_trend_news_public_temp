@@ -3,6 +3,7 @@
 <head>
 <meta name="auth-required" content="executive">
 <script src="./js/auth.js"></script>
+<script src="./js/guam-stamp.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>괌 골프 J&amp;J 구조 변경 성과 | GS</title>
@@ -410,7 +411,7 @@ seg('sel-metric', v => { S.metric = v; });
   D = await fetch('data/guam/guam_jj_split.json?t=' + Date.now()).then(r => r.json());
   for (const x of D.cells) CI[`${x.ym}|${x.course}|${x.key}`] = x;
   for (const x of D.habits) HI[`${x.side}|${x.ym}|${x.course}|${x.key}`] = x;
-  $('stamp').textContent = `예약 추출 ${D.extractedAt || D.asOf} · 매일 갱신`;
+  guamStamp($('stamp'), D.extractedAt || D.asOf, D.builtAt);
   render();
 })().catch(e => { $('stamp').textContent = '자료를 불러오지 못했어요: ' + e.message; });
 </script>

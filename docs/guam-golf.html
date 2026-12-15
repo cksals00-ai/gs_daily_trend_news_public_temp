@@ -3,6 +3,7 @@
 <head>
 <meta name="auth-required" content="executive">
 <script src="./js/auth.js"></script>
+<script src="./js/guam-stamp.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>괌 골프 온북·FCST | GS</title>
@@ -148,6 +149,11 @@ table.pm td.fcv{color:var(--gold);font-weight:600}
       <small id="fx-note">1 USD = 1,480원 고정 (주간회의 PPT와 같은 환율)</small>
     </section>
     <section class="side-box">
+      <h2>예약 비교 기준일</h2>
+      <select id="sel-cmp" aria-label="예약 비교 기준일" style="width:100%;background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:7px;padding:7px 8px;font:inherit;font-size:13px"></select>
+      <small>예약 비교 표의 증감 = 지금 온북 − 고른 날 하루 끝 온북 (6주 전까지)</small>
+    </section>
+    <section class="side-box">
       <h2>표시</h2>
       <label class="toggle">전일 대비도 보기<input type="checkbox" id="opt-d1"></label>
       <label class="toggle">객단가 (REV ÷ PAX, 원화 천원)<input type="checkbox" id="opt-adr"></label>
@@ -235,7 +241,7 @@ let D = null, saved = {}, savedMeta = {}, draft = {}, serverOK = null;
 let savedNote = {}, draftNote = {};   // FCST 사유 (서버 저장)
 let rateSaved = {}, rateDraft = {};
 let budSaved = {}, budDraft = {};     // 거래처 목표 고친 값(USD) — 서버 키 YYYY-MM|골프장|600+행   // 남은 성장 반영률 (구분×월, 두 골프장 공통) — 서버 키 YYYY-MM|골프장|9xx
-const S = { editBud:false, course:'', ym:null, bases:['11'], cur:'KRW', adr:false, hideZero:true, d1:false };   // bases: 3개월 전망 기준(여러 개 = 합)
+const S = { editBud:false, course:'', ym:null, bases:['11'], cur:'KRW', adr:false, hideZero:true, d1:false, cmp:null };   // cmp: 예약 비교 기준일(YYYY-MM-DD, 없으면 1주 전)   // bases: 3개월 전망 기준(여러 개 = 합)
 const kids = {}, parentOf = {}, depth = {};
 
 // ── 숫자 표시 ───────────────────────────────────────────────
@@ -508,17 +514,26 @@ function renderCompare(){
     }).join('');
     return;
   }
-  const t0 = mmdd(D.asOf), t7 = mmdd(dayShift(D.asOf, -7)), t1 = mmdd(dayShift(D.asOf, -1));
-  $('h-compare').textContent = `${ymLabel(ym)} 예약 비교 · 1주 증감`;
-  $('sub-compare').innerHTML = `${where} · 1주 증감 = ${t0} 온북 − ${t7} 온북(그날 하루 끝 기준) · 지난 온북은 예약 생성·취소 시각으로 다시 계산 · <span class="up">▲ 늘어남</span> <span class="down">▼ 줄어듦</span>`;
+  const cmp = S.cmp || dayShift(D.asOf, -7), k = Math.round((Date.parse(D.asOf) - Date.parse(cmp)) / 864e5);
+  const cmpName = k === 1 ? '전일' : k % 7 === 0 ? `${k / 7}주` : `${k}일`;
+  const t0 = guamDateLabel(D.extractedAt), t7 = guamDateLabel(cmp), t1 = guamDateLabel(dayShift(D.asOf, -1));
+  $('h-compare').textContent = `${ymLabel(ym)} 예약 비교 · ${cmpName} 증감`;
+  $('sub-compare').innerHTML = `${where} · ${cmpName} 증감 = ${t0} 온북(예약 추출 시각) − ${t7} 온북(그날 하루 끝) · 지난 온북은 예약 생성·취소 시각으로 다시 계산 · 기준일은 왼쪽에서 고를 수 있어요 · <span class="up">▲ 늘어남</span> <span class="down">▼ 줄어듦</span>`;
   const n = wd ? 5 : 3;
-  const sub = `<th class="dt">${t0} 온북</th><th>1주 증감</th><th>${t7} 온북</th>` + (wd ? `<th>전일 증감</th><th>${t1} 온북</th>` : '');
+  const sub = `<th class="dt">${t0} 온북</th><th>${cmpName} 증감</th><th>${t7} 온북</th>` + (wd ? `<th>전일 증감</th><th>${t1} 온북</th>` : '');
+  const di = T ? T.dates.indexOf(cmp) : -1;
+  const baseOf = (row, kind) => {             // 고른 날 하루 끝 온북 (매일 온북 이력) — 이력이 없으면 1주 전 값
+    if (di < 0) return sumField(ym, row, kind === 'pax' ? 'd7Pax' : 'd7Rev');
+    let v = 0, any = false;
+    for (const c of courses()) { const x = DIDX[`${ym}|${c}|${row}`]; if (x) { v += x[kind][di] || 0; any = true; } }
+    return any ? v : (sumField(ym, row, 'actPax') != null ? 0 : null);
+  };
   $('th-compare').innerHTML = `<tr class="band"><th rowspan="2">구분 · 거래처</th><th colspan="${n}">인원 (PAX)</th><th colspan="${n}">매출 (${unit()})</th>` +
-    (adr ? `<th colspan="2">객단가 (${adrUnit()})</th>` : '') + `<th colspan="4">작년 같은 날(${t0}) 대비</th></tr>
+    (adr ? `<th colspan="2">객단가 (${adrUnit()})</th>` : '') + `<th colspan="4">작년 같은 날(${mmdd(D.asOf)}) 대비</th></tr>
     <tr>${sub}${sub}` + (adr ? `<th>${t0}</th><th>작년</th>` : '') + '<th>작년 PAX</th><th>전년비</th><th>작년 REV</th><th>전년비</th></tr>';
   $('t-compare').innerHTML = visibleRows(ym).map(m => {
     const f = k => sumField(ym, m.row, k);
-    const p = f('actPax'), r = f('actRev'), p7 = f('d7Pax'), r7 = f('d7Rev'), p1 = f('d1Pax'), r1 = f('d1Rev');
+    const p = f('actPax'), r = f('actRev'), p7 = baseOf(m.row, 'pax'), r7 = baseOf(m.row, 'rev'), p1 = f('d1Pax'), r1 = f('d1Rev');
     const lp = f('lyOtbPax'), lr = f('lyOtbRev');
     return `<tr class="${rowClass(m)}">${nameCell(m)}` +
       `<td>${pax(p)}</td><td>${dlt(g(p,p7))}</td><td>${pax(p7)}</td>` + (wd ? `<td>${dlt(g(p,p1))}</td><td>${pax(p1)}</td>` : '') +
@@ -987,17 +1002,36 @@ async function downloadPpt(btn){
   } finally { btn.disabled = false; btn.innerHTML = label; }
 }
 
+// 예약 비교 기준일 — 매일 온북 이력의 날짜(오늘 제외), 최근 순
+let T = null; const DIDX = {};
+function fillCmp(){
+  const sel = $('sel-cmp');
+  if (!T || !sel) return;
+  const ds = T.dates.slice(0, -1).reverse(), def = dayShift(D.asOf, -7);
+  sel.innerHTML = ds.map(d => {
+    const k = Math.round((Date.parse(D.asOf) - Date.parse(d)) / 864e5);
+    const tag = k === 1 ? '전일' : k % 7 === 0 ? `${k / 7}주 전` : `${k}일 전`;
+    return `<option value="${d}"${d === (S.cmp || def) ? ' selected' : ''}>${guamDateLabel(d)} · ${tag}</option>`;
+  }).join('');
+}
+document.addEventListener('change', e => { if (e.target && e.target.id === 'sel-cmp') { S.cmp = e.target.value; renderCompare(); } });
+
 // ── 시작 ────────────────────────────────────────────────────
 (async function init(){
   const t = Date.now();
-  D = await fetch('data/guam/guam_golf.json?t=' + t).then(r => r.json());
+  [D, T] = await Promise.all([
+    fetch('data/guam/guam_golf.json?t=' + t).then(r => r.json()),
+    fetch('data/guam/guam_golf_daily.json?t=' + t).then(r => r.json()).catch(() => null),
+  ]);
+  if (T) for (const x of T.rows) DIDX[x.month + '|' + x.course + '|' + x.row] = x;
+  fillCmp();
   for (const x of D.rows) IDX[x.month + '|' + x.course + '|' + x.row] = x;
   for (const m of D.multipliers) CAT_ROW[m.category] = m.row;
   for (const m of D.rowsMeta) { if (m.parent && !m.merged) { parentOf[m.row] = m.parent; (kids[m.parent] = kids[m.parent] || []).push(m.row); } }
   if (!parentOf[61]) { parentOf[61] = 13; (kids[13] = kids[13] || []).push(61); }
   for (const m of D.rowsMeta) { let d = 0, p = parentOf[m.row]; while (p) { if (!HIDE_ROWS.includes(p)) d++; p = parentOf[p]; } depth[m.row] = d; }
   S.ym = D.months.find(m => m >= D.asOf.slice(0, 7)) || D.months[0];
-  $('stamp').textContent = `예약 추출 ${D.extractedAt} · 매일 갱신`;
+  guamStamp($('stamp'), D.extractedAt, D.builtAt);
   $('dl-xlsx').href = `data/guam/${encodeURIComponent(D.excel)}?v=${D.asOf.replace(/-/g, '')}`;
   $('dl-xlsx').setAttribute('download', `괌_DAILY_ON_BOOK_STATUS_${D.asOf}.xlsx`);
   $('dl-xlsx').addEventListener('click', e => { e.preventDefault(); downloadExcel(e.currentTarget); });

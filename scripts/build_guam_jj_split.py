@@ -147,7 +147,7 @@ def main():
                                        'leadSum': rnd(pl[k][1]), 'leadN': rnd(pl[k][0])})
 
     out = {
-        'asOf': str(as_of), 'extractedAt': f'{extracted:%Y-%m-%d %H:%M}' if extracted else None,
+        'asOf': str(as_of), 'extractedAt': f'{extracted:%Y-%m-%d %H:%M}' if extracted else None, 'builtAt': f'{datetime.now():%Y-%m-%d %H:%M}',
         'lyAsOf': str(t_ly.date()), 'curMonth': cm, 'splitStart': SPLIT_START, 'months': ty_months,
         'groups': GROUPS, 'others': OTHERS, 'cells': cells, 'habits': habits,
         'rules': {

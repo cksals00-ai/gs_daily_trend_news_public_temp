@@ -42,7 +42,7 @@ XLSX_NAME = '괌_DAILY_ON_BOOK_STATUS.xlsx'
 COURSES = {'망길라오': 'Sono Felice Country Club Mangilao', '탈로포포': 'Sono Felice Country Club Talofofo'}
 SHEETS = {'2026-09': 'Sep', '2026-10': 'Oct', '2026-11': 'Nov', '2026-12': 'Dec', '2027-01': 'Jan_2027', '2027-02': 'Feb_2027'}
 VIEW_MONTHS = [f'{y}-{m:02d}' for y in (2026, 2027) for m in range(1, 13)]
-TREND_DAYS = 15          # 일별 추이: 오늘 포함 15일(하루 끝 온북) → 매일 순증 14일
+TREND_DAYS = 43          # 일별 추이: 오늘 포함 43일(하루 끝 온북) — 추이 화면은 최근 7·14일, 예약 비교 기준일은 6주 전까지 고를 수 있게 (2026-12-15)
 DAILY_NAME = 'guam_golf_daily.json'
 # 화면·엑셀 공통 한글 행 이름 (엑셀 양식 영문 → 한글)
 ROW_KO = {
@@ -685,8 +685,9 @@ def main():
                           'leaf': not kids.get(r), **({'merged': True} if r in {s_ for v in MERGE_ROWS.values() for s_ in v} else {})})
     live_months = [ym for ym in VIEW_MONTHS if status[ym] != '마감' and (ym, '망길라오', 11) in idx and idx[(ym, '망길라오', 11)].get('d7Pax') is not None]
 
+    built_at = f'{datetime.now():%Y-%m-%d %H:%M}'   # 사이트 반영 시각 (화면 위 '자료 기준 · 사이트 반영' 표시)
     data = {
-        'asOf': str(as_of), 'extractedAt': f'{extracted:%Y-%m-%d %H:%M}',
+        'asOf': str(as_of), 'extractedAt': f'{extracted:%Y-%m-%d %H:%M}', 'builtAt': built_at,
         'months': VIEW_MONTHS, 'monthStatus': status, 'liveMonths': live_months,
         'dates': {'d1': str(as_of - timedelta(days=1)), 'd7': str(as_of - timedelta(days=7))},
         'rowsMeta': rows_meta, 'rows': out_rows, 'multipliers': mult_rows,
@@ -707,13 +708,13 @@ def main():
     # 주별 예약 추이 · 리드타임 (지난 2달 + 예약 중인 달)
     pace_months = [ym for ym in VIEW_MONTHS if ym_shift(cm, -PACE_BACK) <= ym <= (live_months[-1] if live_months else cm)]
     pace = build_pace(by_ym, keep, feb, pace_months, as_of, cm)
-    pace.update({'asOf': str(as_of), 'extractedAt': f'{extracted:%Y-%m-%d %H:%M}', 'liveMonths': live_months, 'curMonth': cm,
+    pace.update({'asOf': str(as_of), 'extractedAt': f'{extracted:%Y-%m-%d %H:%M}', 'builtAt': built_at, 'liveMonths': live_months, 'curMonth': cm,
                  'rowsMeta': [{k: m[k] for k in ('row', 'ko', 'depth', 'parent', 'leaf', 'dup', 'merged') if k in m} for m in rows_meta]})
     (a.out_dir / PACE_NAME).write_text(json.dumps(pace, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     data['excelMap'] = finish_excel(a.out_dir / XLSX_NAME, idx, rows_meta, live_months, as_of, extracted, t_d1, t_d7,
                                     data['pmMonths'], status, mult_rows, rate_rows, pace=pace)
     (a.out_dir / 'guam_golf.json').write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
-    daily = {'asOf': str(as_of), 'extractedAt': data['extractedAt'], 'dates': [str(d) for d in trend_days],
+    daily = {'asOf': str(as_of), 'extractedAt': data['extractedAt'], 'builtAt': built_at, 'dates': [str(d) for d in trend_days],
              'note': '각 날짜 하루 끝(23:59) 온북 — 예약 생성·취소 시각으로 다시 계산. 마지막 날은 추출 시각까지.',
              'rows': daily_rows}
     (a.out_dir / DAILY_NAME).write_text(json.dumps(daily, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')

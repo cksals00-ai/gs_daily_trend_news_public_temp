@@ -15,10 +15,18 @@ PY="${GUAM_SYNC_PYTHON:-/Library/Frameworks/Python.framework/Versions/3.12/bin/p
 FILES=(docs/data/guam/guam_golf.json docs/data/guam/guam_golf_daily.json docs/data/guam/guam_golf_pace.json docs/data/guam/guam_jj_split.json "docs/data/guam/괌_DAILY_ON_BOOK_STATUS.xlsx")
 
 log "=== 괌 온북 갱신 시작 ==="
-if ! "$PY" scripts/build_guam_golf.py >> "$LOG_FILE" 2>&1; then log "❌ 데이터 생성 실패 — 사이트는 이전 자료 유지"; exit 1; fi
+SRC_DIR="$HOME/Documents/SONO_GUAM_DB/05_analysis/daily_partner"
+if ! "$PY" scripts/build_guam_golf.py >> "$LOG_FILE" 2>&1; then
+  log "❌ 데이터 생성 실패 — 사이트는 이전 자료 유지 (보이는 날짜 폴더 $(ls -d "$SRC_DIR"/20??-??-?? 2>/dev/null | wc -l | tr -d ' ')개 · 문서 폴더 접근 권한/폴더 확인)"
+  exit 1
+fi
 # J&J 구조 변경 성과(guam-golf-jj.html) — 실패해도 온북·FCST 배포는 계속
 "$PY" scripts/build_guam_jj_split.py >> "$LOG_FILE" 2>&1 || log "⚠️ J&J 구조 변경 성과 데이터 생성 실패 — 그 화면만 이전 자료"
 ASOF="$("$PY" -c "import json;print(json.load(open('docs/data/guam/guam_golf.json'))['asOf'])" 2>/dev/null)"
+TODAY="$(date +%F)"
+if [ -n "${ASOF:-}" ] && [ "$ASOF" != "$TODAY" ]; then
+  log "⚠️ 오늘($TODAY) 자료 폴더가 아직 없음 — 최신 기준일 $ASOF 로 다시 만듦 (골프매니저 내보내기·정리 폴더 확인)"
+fi
 
 GSN_GIT_OUT="$LOG_FILE"
 # shellcheck source=git_safe.sh
