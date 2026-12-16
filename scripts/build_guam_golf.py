@@ -250,6 +250,20 @@ def latest_dir(root: Path):
     return days[0] if days else None
 
 
+PLAN_NAME = '2027_괌_사업계획_비공개.json'
+
+
+def find_plan(day_dir: Path):
+    """27년 사업계획 파일. 하루치 폴더에는 12/8에만 들어 있어서(12/9~ 폴더엔 없음),
+    그날 폴더에 없으면 그 날짜 이전 중 가장 최근 폴더 것을 쓴다(없으면 가장 최근 것)."""
+    own = day_dir / PLAN_NAME
+    if own.exists():
+        return own
+    cands = sorted(day_dir.parent.glob(f'20??-??-??/{PLAN_NAME}'), key=lambda q: q.parent.name, reverse=True)
+    before = [q for q in cands if q.parent.name <= day_dir.name]
+    return (before or cands or [None])[0]
+
+
 def _truth(x):
     return str(x).strip().lower() in ('1', 'true', 'yes', 'y')
 
@@ -453,8 +467,9 @@ def main():
     # 3) 달별·골프장별 행 계산
     feb = wbf['Feb_2027']
     meta = row_meta(wbf['Dec'])
-    plan_path = day_dir / '2027_괌_사업계획_비공개.json'
-    plan = json.loads(plan_path.read_text(encoding='utf-8'))['monthly'] if plan_path.exists() else {}
+    plan_path = find_plan(day_dir)
+    plan = json.loads(plan_path.read_text(encoding='utf-8'))['monthly'] if plan_path else {}
+    print(f'[guam] 27년 사업계획: {plan_path.parent.name + "/" + plan_path.name if plan_path else "없음 — 27년 3월 이후 목표 빈칸"}')
     out_rows, mult_rows, status, daily_rows, rate_rows = [], [], {}, [], []
     t_ly14 = t_ly - timedelta(days=RATE_DAYS)
 
