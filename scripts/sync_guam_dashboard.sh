@@ -1,5 +1,7 @@
 #!/bin/bash
-# 괌 골프 온북·FCST — 매일 데이터·엑셀 갱신 + 배포 (launchd com.sono.guam-dashboard-sync, 10:40·13:10 재시도)
+# 괌 골프 온북·FCST — 매일 데이터·엑셀 갱신 + 배포 (launchd com.sono.guam-dashboard-sync)
+#   일정(2026-12-18~): Codex 가 07:30 골프매니저 3개 받기·하루치 폴더 → 여기서 07:35~07:55 5분마다 확인해 8시 전 반영,
+#   예비 10:40·13:10. 새 자료가 이미 배포돼 있으면 아무것도 안 하고 끝난다(강제 재생성 = FORCE=1).
 #   원천: ~/Documents/SONO_GUAM_DB/05_analysis/daily_partner/<가장 최근 날짜>/ (예약 내보내기 3개 + 예약 이력 DB)
 #   산출: docs/data/guam/guam_golf.json · guam_golf_daily.json(일별 추이) · guam_golf_pace.json(주별 예약 추이·리드타임) · guam_jj_split.json(J&J 구조 변경 성과) · 괌_DAILY_ON_BOOK_STATUS.xlsx (화면 = 엑셀 같은 수식)
 #   환율은 1,480원 고정(화면·PPT 동일) — 하나은행 환율 자동 반영은 2026-12-09 사용자 요청으로 뺐다.
@@ -22,6 +24,30 @@ if [ -n "$LINK_TO" ] && [ ! -d "$LINK_TO" ]; then
   log "❌ 외장하드 연결 안 됨 — 원천 폴더 $LINK_TO 가 보이지 않음 (외장하드를 연결하면 다음 자동 반영 때 따라잡음, 사이트는 이전 자료 유지)"
   exit 1
 fi
+
+GSN_GIT_OUT="$LOG_FILE"
+# shellcheck source=git_safe.sh
+source "$PROJECT_ROOT/scripts/git_safe.sh"
+gsn_log() { log "$*"; }
+
+# 새 자료 확인 — 가장 최근 날짜 폴더의 내보내기 시각(빌더 extractedAt 과 같은 계산)이 이미 배포돼 있으면 끝.
+#   07:35~07:55 5분마다 도는 동안 Codex 폴더가 생기기 전 실행·생긴 뒤 중복 실행은 여기서 멈춘다.
+if [ "${FORCE:-0}" != 1 ]; then
+  LATEST=""
+  for d in "$SRC_DIR"/20??-??-??; do [ -d "$d/예약원본" ] && LATEST="$d"; done
+  if [ -n "$LATEST" ]; then
+    SRC_TS="$("$PY" -c "import sys,pathlib,datetime as D;fs=list(pathlib.Path(sys.argv[1],'예약원본').glob('bookings_*.xlsx'));print(D.datetime.fromtimestamp(max(f.stat().st_mtime for f in fs)).strftime('%Y-%m-%d %H:%M') if fs else '')" "$LATEST" 2>/dev/null)"
+    LIVE_TS=""
+    if _gsn_git 60 "fetch origin main" fetch -q origin main; then
+      LIVE_TS="$(git show origin/main:docs/data/guam/guam_golf.json 2>/dev/null | "$PY" -c "import json,sys;print(json.load(sys.stdin).get('extractedAt',''))" 2>/dev/null)"
+    fi
+    if [ -n "$SRC_TS" ] && [ "$SRC_TS" = "$LIVE_TS" ]; then
+      log "새 자료 없음 — 최신 폴더 $(basename "$LATEST") (${SRC_TS} 내보내기) 이미 배포됨"
+      exit 0
+    fi
+  fi
+fi
+
 if ! "$PY" scripts/build_guam_golf.py >> "$LOG_FILE" 2>&1; then
   log "❌ 데이터 생성 실패 — 사이트는 이전 자료 유지 (보이는 날짜 폴더 $(ls -d "$SRC_DIR"/20??-??-?? 2>/dev/null | wc -l | tr -d ' ')개 · 문서 폴더 접근 권한/폴더 확인)"
   exit 1
@@ -34,10 +60,6 @@ if [ -n "${ASOF:-}" ] && [ "$ASOF" != "$TODAY" ]; then
   log "⚠️ 오늘($TODAY) 자료 폴더가 아직 없음 — 최신 기준일 $ASOF 로 다시 만듦 (골프매니저 내보내기·정리 폴더 확인)"
 fi
 
-GSN_GIT_OUT="$LOG_FILE"
-# shellcheck source=git_safe.sh
-source "$PROJECT_ROOT/scripts/git_safe.sh"
-gsn_log() { log "$*"; }
 gsn_git_heal_state
 if ! gsn_git_ensure_main; then log "❌ main 브랜치 확보 실패 — 커밋 안 함"; exit 1; fi
 EXIST=(); for f in "${FILES[@]}"; do [ -e "$f" ] && EXIST+=("$f"); done

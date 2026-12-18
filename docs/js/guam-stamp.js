@@ -1,6 +1,7 @@
 /* 괌 골프 화면 공통 — 맨 위 '자료 기준 · 사이트 반영' 날짜·시간 표시 (동료 요청 2026-12-15)
  *   guamStamp(el, extractedAt, builtAt)  예: 자료 기준 12/12(토) 10:37 예약 추출 · 사이트 반영 12/15(화) 08:12
- *   오늘(한국 시각) 자료가 아니면 '⚠️ 오늘 자료 아님 (N일 전)'을 붙인다 — 10:40 전이면 반영 예정 시각도 알려 준다. */
+ *   오늘(한국 시각) 자료가 아니면 '⚠️ 오늘 자료 아님 (N일 전)'을 붙인다 — 8시 전이면 반영 예정도 알려 준다.
+ *   (2026-12-18~ 매일 07:30 골프매니저 받기 → 07:35~07:55 5분마다 반영, 예비 10:40·13:10) */
 (function () {
   'use strict';
   var WD = ['일', '월', '화', '수', '목', '금', '토'];
@@ -24,7 +25,7 @@
     var days = Math.round((Date.parse(today) - Date.parse(x.d)) / 864e5);
     var hm = kst.getUTCHours() * 60 + kst.getUTCMinutes();
     var html = '자료 기준 <b>' + x.label + '</b> 예약 추출' + (b ? ' · 사이트 반영 ' + b.label : '');
-    if (days >= 1) html += ' · <span class="stale">⚠️ 오늘 자료 아님 (' + days + '일 전)' + (hm < 640 ? ' — 오늘 자료는 10:40에 반영돼요' : ' — 새 예약 내보내기가 없어요') + '</span>';
+    if (days >= 1) html += ' · <span class="stale">⚠️ 오늘 자료 아님 (' + days + '일 전)' + (hm < 480 ? ' — 오늘 자료는 8시 전에 반영돼요' : ' — 새 예약 내보내기가 없어요') + '</span>';
     el.innerHTML = html;
     el.classList.add('stamp-strong');
   };
