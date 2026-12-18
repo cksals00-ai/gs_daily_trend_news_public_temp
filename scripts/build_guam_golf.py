@@ -50,9 +50,9 @@ ROW_KO = {
     'HANA TOUR': '하나투어', 'SONO STATION': '소노 스테이션', 'J&J MEMBER': 'J&J 회원', 'INDIVIDUAL': '개인', 'AGENCY': '여행사',
     'J&J': 'J&J (이전 거래처명)', 'JP': '일본', 'Website': '홈페이지', 'OTHERS': '기타', 'OTHERS INDIVIDUAL': '기타 개인',
     'OTHERS AGENCY': '기타 여행사', 'MILITARY': '군인', 'GROUP': '단체', 'GUAM MATE': '괌메이트', 'FIRST TOUR': 'FIRST TOUR (하나투어)',
-    'GUAMJOA TOUR': '괌조아', 'DAEKUN TOUR': '대근투어', 'J&J HOMESHOPPING': 'J&J 홈쇼핑'}
+    'GUAMJOA TOUR': '괌조아', 'DAEKUN TOUR': '대근투어', 'J&J HOMESHOPPING': 'J&J 홈쇼핑', 'TOURLINKS': '투어링스'}
 # 64행~ = 양식에 덧붙인 한국 여행사(scripts/guam_template_add_agencies.py) — 화면·엑셀 순서는 한국 여행사 바로 뒤
-EXTRA_AGENCY_ROWS = (64, 65, 66)   # 64 괌조아 · 65 대근투어 · 66 J&J 홈쇼핑
+EXTRA_AGENCY_ROWS = (64, 65, 66, 67)   # 64 괌조아 · 65 대근투어 · 66 J&J 홈쇼핑 · 67 투어링스
 ROWS = [*range(11, 39), *EXTRA_AGENCY_ROWS, *range(39, 64)]
 # 망길라오 / 탈로포포 열: 목표 PAX·REV, 실적 PAX·REV, 전년 PAX·REV
 COLS = {'망길라오': dict(bp='L', br='M', ap='N', ar='P', lp='AG', lr='AH'),
@@ -75,6 +75,7 @@ PARTNER_GROUPS = [
     ('한국 여행사', 'LKD TOUR', (29,)),
     ('한국 여행사', '괌조아 (GUAMJOA TOUR)', (64,)),
     ('한국 여행사', '대근투어 (DAEKUN TOUR)', (65,)),
+    ('한국 여행사', '투어링스 (TOURLINKS)', (67,)),
     ('한국 여행사', '그 밖의 한국 여행사', (27, 28, 30, 34, 35, 38)),
     ('한국 회원', 'J&J 회원', (20,)),
     ('한국 회원', '소노 회원 (개인)', (17, 18, 19)),
@@ -299,9 +300,11 @@ def export_rows(day_dir: Path, keep):
             g = lambda k: r[ix[k]] if k in ix and ix[k] < len(r) else None
             if g('Id') in (None, '') or _truth(g('Cancelled')):
                 continue
-            row = {k: g(k) for k in ('Id', 'Start date', 'Total', 'Notes', *B.KEY_FIELDS, *CLASSIFY_FIELDS)}
+            row = {k: g(k) for k in ('Id', 'Start date', 'Total', 'Notes', 'beneficiaryName', *B.KEY_FIELDS, *CLASSIFY_FIELDS)}
             B.tag_homeshopping(row)                         # J&J 홈쇼핑 → 'J&J HOMESHOPPING' (66행)
+            B.tag_tourlinks(row)                            # 투어링스(수혜자 칸 포함) → 'TOURLINKS' (67행)
             row.pop('Notes', None)
+            row.pop('beneficiaryName', None)                # 개인 이름이 들어 있는 칸 — 판별에만 쓰고 버림
             if not row.get('Channel'):
                 row['Channel'] = B.classify_channel(row, keep)
             out.append(row)
@@ -334,6 +337,10 @@ def db_rows(db_path: Path, months, keep):
         if str(out[-1].get('clientName') or '').strip().lower() in B.JJ_CLIENTS:       # J&J 홈쇼핑 → 66행
             t = B.tag_homeshopping({'clientName': out[-1]['clientName'], 'typeName': out[-1].get('typeName'), 'Notes': r.get('Notes')})
             out[-1]['clientName'] = t['clientName']
+        # 투어링스 → 67행 (거래처 칸 또는, 거래처가 비었을 때 수혜자 칸의 이름으로 판별 — 수혜자 칸은 담지 않음)
+        t = B.tag_tourlinks({'clientName': out[-1]['clientName'], 'clientGroupName': out[-1]['clientGroupName'],
+                             'beneficiaryName': r.get('beneficiaryName')})
+        out[-1]['clientName'], out[-1]['clientGroupName'] = t['clientName'], t['clientGroupName']
         if not out[-1]['Channel']:
             out[-1]['Channel'] = B.classify_channel(out[-1], keep)
     db.close()

@@ -25,6 +25,7 @@ EXTRA = [
     (64, 'GUAMJOA TOUR', 'GUAMJOA TOUR'),
     (65, 'DAEKUN TOUR', 'DAEKUN TOUR BOOKING KOREA'),
     (66, 'J&J HOMESHOPPING', 'J&J HOMESHOPPING'),   # 2026-12-11 J&J 홈쇼핑 별도 줄 — 빌더가 홈쇼핑 예약 거래처명을 이 이름으로 바꿈
+    (67, 'TOURLINKS', 'TOURLINKS'),                 # 2026-12-18 투어링스 — 수혜자 칸에만 이름이 적힌 예약도 빌더가 이 이름으로 묶음
 ]
 
 

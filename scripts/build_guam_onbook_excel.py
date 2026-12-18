@@ -339,6 +339,26 @@ def tag_homeshopping(r):
     return r
 
 
+TL_NAME = 'TOURLINKS'
+
+
+def tag_tourlinks(r):
+    """투어링스(TOURLINKS)를 한국 여행사 거래처로 묶는다 (사용자 지시 2026-12-18, 양식 67행).
+    12/12 망길라오 단체처럼 거래처 칸이 비고 '수혜자(beneficiaryName)' 칸에만 이름이 적힌 예약이 대부분이라
+    거래처 칸에 이름이 있거나, 거래처 칸이 비고 수혜자 칸에 이름이 있으면 거래처명을 'TOURLINKS'로 둔다.
+    그룹이 비어 있으면 'Tour Agent'로 채워 채널을 공란(거래처명 집계)으로 만든다 → 한국 개인(채널 KR)과 이중 집계 없음.
+    수혜자 칸은 판별에만 쓰고 내보내지 않는다(개인 이름이 들어 있는 칸)."""
+    name = str(r.get('clientName') or '')
+    hit = 'TOURLINK' in name.upper().replace(' ', '')
+    if not hit and not name.strip():
+        hit = 'TOURLINK' in str(r.get('beneficiaryName') or '').upper().replace(' ', '')
+    if hit:
+        r['clientName'] = TL_NAME
+        if not str(r.get('clientGroupName') or '').strip():
+            r['clientGroupName'] = 'Tour Agent'
+    return r
+
+
 def classify_channel(r, listed_clients):
     """엑셀 Channel 규칙: 거래처·그룹 행은 공란(거래처명으로 집계), 나머지는 국적·상품으로."""
     grp = str(r.get('clientGroupName') or '').strip()
