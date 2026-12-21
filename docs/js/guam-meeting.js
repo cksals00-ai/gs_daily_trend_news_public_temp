@@ -272,7 +272,10 @@
       if (v != null) x.value = v;
       x.numFmt = fmt; x.font = { name: FONT, size: 9, bold: !!bold }; x.border = BORDER; x.alignment = { horizontal: 'right', vertical: 'middle' };
     }
-    const f = formula => ({ formula });
+    // 수식 + 미리 계산한 값(수식을 계산하지 않는 미리보기에서도 숫자가 보이게 — 엑셀은 열 때 다시 계산). 빈 칸 = 0 (엑셀과 같게)
+    const f = (formula, result) => ({ formula, result });
+    const z = x => x ?? 0;
+    const dif = (a, b) => z(a) - z(b), rate = (a, b) => b ? 1 + (z(a) - b) / Math.abs(b) : '', grow = (a, b) => b ? (z(a) - b) / Math.abs(b) : '';
     function finishRow(ws, r, x, lastCol) {
       if (x.top && x.rk) for (let c = 2; c <= lastCol; c++) ws.getCell(r, c).fill = SUBFILL;
     }
@@ -294,14 +297,15 @@
         ['m1', 'm2', 'ytd'].forEach((b, bi) => {
           const s = 4 + bi * 8, D = colL(s), E = colL(s + 1), I = colL(s + 5);
           const blk = v ? v[b] : {};
-          put(ws, r, s, v ? won(blk.bud) : null, NUM, x.top);
-          put(ws, r, s + 1, v ? won(blk.fc) : null, NUM, x.top);
+          const bud = v ? won(blk.bud) : null, fc = v ? won(blk.fc) : null, ly = v ? won(blk.ly) : null;
+          put(ws, r, s, bud, NUM, x.top);
+          put(ws, r, s + 1, fc, NUM, x.top);
           put(ws, r, s + 2, v ? won(blk.otb) : null, NUM, x.top);
-          put(ws, r, s + 3, v ? f(`IFERROR(${E}${r}-${D}${r},"")`) : null, DLT, x.top);
-          put(ws, r, s + 4, v ? f(`IFERROR(1+(${E}${r}-${D}${r})/ABS(${D}${r}),"")`) : null, PCT, x.top);
-          put(ws, r, s + 5, v ? won(blk.ly) : null, NUM, x.top);
-          put(ws, r, s + 6, v ? f(`IFERROR(${E}${r}-${I}${r},"")`) : null, DLT, x.top);
-          put(ws, r, s + 7, v ? f(`IFERROR((${E}${r}-${I}${r})/ABS(${I}${r}),"")`) : null, PCT, x.top);
+          put(ws, r, s + 3, v ? f(`IFERROR(${E}${r}-${D}${r},"")`, dif(fc, bud)) : null, DLT, x.top);
+          put(ws, r, s + 4, v ? f(`IFERROR(1+(${E}${r}-${D}${r})/ABS(${D}${r}),"")`, rate(fc, bud)) : null, PCT, x.top);
+          put(ws, r, s + 5, ly, NUM, x.top);
+          put(ws, r, s + 6, v ? f(`IFERROR(${E}${r}-${I}${r},"")`, dif(fc, ly)) : null, DLT, x.top);
+          put(ws, r, s + 7, v ? f(`IFERROR((${E}${r}-${I}${r})/ABS(${I}${r}),"")`, grow(fc, ly)) : null, PCT, x.top);
         });
         finishRow(ws, r, x, last);
       });
@@ -327,24 +331,26 @@
         sn.months.forEach((ym, bi) => {
           const s = 4 + bi * W_, A = colL(s), B = colL(s + 1);
           const blk = x.rk ? sn.block(ym, x.rk) : {};
-          put(ws, r, s, x.rk ? won(blk.bud) : null, NUM, x.top);
-          put(ws, r, s + 1, x.rk ? won(blk.fc) : null, NUM, x.top);
-          put(ws, r, s + 2, x.rk ? f(`IFERROR(${B}${r}-${A}${r},"")`) : null, DLT, x.top);
-          put(ws, r, s + 3, x.rk ? f(`IFERROR(1+(${B}${r}-${A}${r})/ABS(${A}${r}),"")`) : null, PCT, x.top);
+          const bud = x.rk ? won(blk.bud) : null, fc = x.rk ? won(blk.fc) : null, ly = x.rk ? won(blk.ly) : null;
+          put(ws, r, s, bud, NUM, x.top);
+          put(ws, r, s + 1, fc, NUM, x.top);
+          put(ws, r, s + 2, x.rk ? f(`IFERROR(${B}${r}-${A}${r},"")`, dif(fc, bud)) : null, DLT, x.top);
+          put(ws, r, s + 3, x.rk ? f(`IFERROR(1+(${B}${r}-${A}${r})/ABS(${A}${r}),"")`, rate(fc, bud)) : null, PCT, x.top);
+          const os = sn.idx.map(di => x.rk ? won(sn.otb(ym, x.rk, di)) : null);
           sn.idx.forEach((di, j) => {
-            const c = s + 4 + 2 * j, cur = colL(c), nxt = colL(c + 2);
-            const o = x.rk ? won(sn.otb(ym, x.rk, di)) : null;
+            const c = s + 4 + 2 * j, cur = colL(c), nxt = colL(c + 2), o = os[j];
             put(ws, r, c, o, NUM, x.top);
-            const hasNext = j < N - 1 && x.rk && sn.otb(ym, x.rk, sn.idx[j + 1]) != null && o != null;
-            put(ws, r, c + 1, hasNext ? f(`IFERROR(${cur}${r}-${nxt}${r},"")`) : null, DLT, x.top);
+            const hasNext = j < N - 1 && o != null && os[j + 1] != null;
+            put(ws, r, c + 1, hasNext ? f(`IFERROR(${cur}${r}-${nxt}${r},"")`, o - os[j + 1]) : null, DLT, x.top);
           });
           const L = s + 4 + 2 * N, LY = colL(L);
-          put(ws, r, L, x.rk ? won(blk.ly) : null, NUM, x.top);
-          put(ws, r, L + 1, x.rk ? f(`IFERROR(${B}${r}-${LY}${r},"")`) : null, DLT, x.top);
-          put(ws, r, L + 2, x.rk ? f(`IFERROR((${B}${r}-${LY}${r})/ABS(${LY}${r}),"")`) : null, PCT, x.top);
+          put(ws, r, L, ly, NUM, x.top);
+          put(ws, r, L + 1, x.rk ? f(`IFERROR(${B}${r}-${LY}${r},"")`, dif(fc, ly)) : null, DLT, x.top);
+          put(ws, r, L + 2, x.rk ? f(`IFERROR((${B}${r}-${LY}${r})/ABS(${LY}${r}),"")`, grow(fc, ly)) : null, PCT, x.top);
           const lo = x.rk ? won(blk.lyOtb) : null, ot = x.rk ? won(blk.otb) : null;
           put(ws, r, L + 3, lo, NUM, x.top);
-          put(ws, r, L + 4, lo != null && ot != null ? (sn.dates[0] === base ? f(`IFERROR(${colL(s + 4)}${r}-${colL(L + 3)}${r},"")`) : ot - lo) : null, DLT, x.top);
+          // 동기간 증감 = 기준일 OTB − 전년 동기간 (첫 날짜 열이 기준일이면 수식, 아니면 값)
+          put(ws, r, L + 4, lo != null && ot != null ? (sn.dates[0] === base && os[0] != null ? f(`IFERROR(${colL(s + 4)}${r}-${colL(L + 3)}${r},"")`, os[0] - lo) : ot - lo) : null, DLT, x.top);
         });
         finishRow(ws, r, x, last);
       });
