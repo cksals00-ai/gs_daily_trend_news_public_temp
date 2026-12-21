@@ -30,21 +30,29 @@ GSN_GIT_OUT="$LOG_FILE"
 source "$PROJECT_ROOT/scripts/git_safe.sh"
 gsn_log() { log "$*"; }
 
-# 새 자료 확인 — 가장 최근 날짜 폴더의 내보내기 시각(빌더 extractedAt 과 같은 계산)이 이미 배포돼 있으면 끝.
+# 새 자료 확인 — 가장 최근 날짜 폴더의 내보내기 시각(빌더 latest_dir·extractedAt 과 같은 계산)이 이미 배포돼 있으면 끝.
 #   07:35~07:55 5분마다 도는 동안 Codex 폴더가 생기기 전 실행·생긴 뒤 중복 실행은 여기서 멈춘다.
+#   폴더 찾기는 파이썬으로 한다 — 자동 실행(launchd) 아래 bash 는 외장하드 폴더 목록을 못 읽어(macOS 파일 접근 권한)
+#   확인이 늘 빈손 → 매번 다시 만들어 배포했다(2026-12-21 확인). 파이썬은 빌드처럼 읽힌다.
 if [ "${FORCE:-0}" != 1 ]; then
-  LATEST=""
-  for d in "$SRC_DIR"/20??-??-??; do [ -d "$d/예약원본" ] && LATEST="$d"; done
-  if [ -n "$LATEST" ]; then
-    SRC_TS="$("$PY" -c "import sys,pathlib,datetime as D;fs=list(pathlib.Path(sys.argv[1],'예약원본').glob('bookings_*.xlsx'));print(D.datetime.fromtimestamp(max(f.stat().st_mtime for f in fs)).strftime('%Y-%m-%d %H:%M') if fs else '')" "$LATEST" 2>/dev/null)"
+  SRC_INFO="$("$PY" -c "
+import sys, pathlib, datetime as D
+days = sorted((p for p in pathlib.Path(sys.argv[1]).glob('20??-??-??') if (p / '예약원본').is_dir()), key=lambda p: p.name)
+fs = list((days[-1] / '예약원본').glob('bookings_*.xlsx')) if days else []
+print(days[-1].name + '|' + D.datetime.fromtimestamp(max(f.stat().st_mtime for f in fs)).strftime('%Y-%m-%d %H:%M') if fs else '')
+" "$SRC_DIR" 2>/dev/null)"
+  if [ -n "$SRC_INFO" ]; then
+    LATEST_NAME="${SRC_INFO%%|*}"; SRC_TS="${SRC_INFO#*|}"
     LIVE_TS=""
     if _gsn_git 60 "fetch origin main" fetch -q origin main; then
       LIVE_TS="$(git show origin/main:docs/data/guam/guam_golf.json 2>/dev/null | "$PY" -c "import json,sys;print(json.load(sys.stdin).get('extractedAt',''))" 2>/dev/null)"
     fi
     if [ -n "$SRC_TS" ] && [ "$SRC_TS" = "$LIVE_TS" ]; then
-      log "새 자료 없음 — 최신 폴더 $(basename "$LATEST") (${SRC_TS} 내보내기) 이미 배포됨"
+      log "새 자료 없음 — 최신 폴더 ${LATEST_NAME} (${SRC_TS} 내보내기) 이미 배포됨"
       exit 0
     fi
+  else
+    log "ℹ 원천 폴더 확인 못 함 — 그대로 다시 만듦"
   fi
 fi
 
