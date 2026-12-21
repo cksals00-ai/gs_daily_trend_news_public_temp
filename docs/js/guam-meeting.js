@@ -155,6 +155,72 @@
     return [b.bud, b.fc, b.otb, d(b.fc, b.bud), b.bud ? (b.fc == null ? null : b.fc / b.bud) : null, b.ly, d(b.fc, b.ly), b.ly ? (b.fc == null ? null : (b.fc - b.ly) / Math.abs(b.ly)) : null];
   }
 
-  const GM = { RATE, CATS, COURSES, buildTree, dateList, logIndex, savedAt, accFromDaily, accFromMain, model, snaps, cols8, ymAdd, rkParts, budget };
+  // ── PPT (회의 PPT 「3. 해외 실적 현황」 양식, 숫자만 지운 것) ─────────────────────────
+  // 백만원 정수(천 단위 쉼표, 음수 '-') · 비율 정수 % · 값 없으면 '-' — 회의 PPT 와 같은 모양
+  const toMil = v => v == null ? null : v * RATE / 1e6;
+  function fmtInt(v) { if (v == null || !isFinite(v)) return '-'; const r = Math.round(v); return (r === 0 ? 0 : r).toLocaleString('en-US'); }
+  function fmtPct(p) { if (p == null || !isFinite(p)) return '-'; const r = Math.round(p * 100); return (r === 0 ? 0 : r) + '%'; }
+  function cellTexts(b) { const c = cols8(b); return [0, 1, 2, 3].map(k => fmtInt(toMil(c[k]))).concat([fmtPct(c[4]), fmtInt(toMil(c[5])), fmtInt(toMil(c[6])), fmtPct(c[7])]); }
+  // 숫자 칸 글자 크기: 양식 그대로 8pt, 칸(27pt − 오른쪽 여백)을 넘으면 칸마다 줄임 — 대명체 글자 폭(1/1000 em)
+  const PPT_ADV = { '0': 572, '1': 572, '2': 572, '3': 572, '4': 572, '5': 572, '6': 572, '7': 572, '8': 582, '9': 572, ',': 256, '.': 256, '-': 392, '+': 500, '%': 828 };
+  function pptSz(t) { for (const sz of [8, 7.5, 7, 6.5, 6, 5.5]) { let w = 0; for (const ch of t) w += PPT_ADV[ch] || 600; if (w * sz / 1000 <= 24) return Math.round(sz * 100); } return 500; }
+  // 표에 넣을 내용: {t: 0 = 아래 큰 표(22행×29열), 1 = 위 요약 표(7행×25열), r, c, text, sz} — 하이퐁 줄은 건드리지 않음(빈칸)
+  function pptEdits(md) {
+    const out = [];
+    const put = (t, r, c0s, rk) => { const b = md.v[rk]; [b.m1, b.m2, b.ytd].forEach((blk, bi) => cellTexts(blk).forEach((tx, k) => out.push({ t, r, c: c0s[bi] + k, text: tx, sz: pptSz(tx), right: true }))); };
+    const big = [5, 13, 21], small = [1, 9, 17];
+    put(0, 2, big, 'TOTAL|계'); put(0, 3, big, '괌|계');
+    CATS.forEach(([r], k) => put(0, 4 + k, big, `괌|${r}`));
+    put(0, 8, big, '망길라오|계'); CATS.forEach(([r], k) => put(0, 9 + k, big, `망길라오|${r}`));
+    put(0, 13, big, '탈로포포|계'); CATS.forEach(([r], k) => put(0, 14 + k, big, `탈로포포|${r}`));
+    put(1, 2, small, 'TOTAL|계'); put(1, 3, small, '괌|계'); put(1, 4, small, '망길라오|계'); put(1, 5, small, '탈로포포|계');
+    [[0, big, md.label.ytd], [1, small, md.label.ytdShort]].forEach(([t, cs, y]) => [md.label.m1, md.label.m2, y].forEach((tx, k) => out.push({ t, r: 0, c: cs[k], text: tx, header: true })));
+    return out;
+  }
+  const xe = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  // 표 칸 하나의 글자만 바꿈 — 글꼴·선·여백은 양식 그대로(빈 칸은 문단 끝 서식을 글자 서식으로 씀)
+  function setTc(tc, text, sz, right) {
+    return tc.replace(/<a:p>([\s\S]*?)<\/a:p>/, (all, inner) => {
+      let pPr = (inner.match(/<a:pPr\b[^>]*\/>|<a:pPr\b[^>]*>[\s\S]*?<\/a:pPr>/) || [''])[0];
+      if (right) pPr = !pPr ? '<a:pPr algn="r"/>' : /\salgn="/.test(pPr) ? pPr.replace(/\salgn="\w+"/, ' algn="r"') : pPr.replace('<a:pPr', '<a:pPr algn="r"');
+      const end = (inner.match(/<a:endParaRPr\b[^>]*\/>|<a:endParaRPr\b[^>]*>[\s\S]*?<\/a:endParaRPr>/) || [''])[0];
+      let rPr = (inner.match(/<a:rPr\b[^>]*\/>|<a:rPr\b[^>]*>[\s\S]*?<\/a:rPr>/) || [''])[0];
+      if (!rPr) rPr = end ? end.replace(/^<a:endParaRPr/, '<a:rPr').replace(/<\/a:endParaRPr>$/, '</a:rPr>') : '<a:rPr lang="ko-KR"/>';
+      const fix = x => !sz || !x ? x : /\ssz="\d+"/.test(x) ? x.replace(/\ssz="\d+"/, ` sz="${sz}"`) : x.replace(/^<a:(rPr|endParaRPr)/, `<a:$1 sz="${sz}"`);
+      rPr = fix(rPr.replace(/\s(dirty|err)="\d"/g, ''));
+      return `<a:p>${pPr}${text === '' ? '' : `<a:r>${rPr}<a:t>${xe(text)}</a:t></a:r>`}${fix(end)}</a:p>`;
+    });
+  }
+  // 슬라이드 XML 의 표 두 개를 채움 — 표는 줄 수로 구분(22줄 = 큰 표, 7줄 = 요약 표)
+  function fillPptXml(xml, edits) {
+    const by = [new Map(), new Map()];
+    for (const e of edits) by[e.t].set(e.r + '|' + e.c, e);
+    return xml.replace(/<a:tbl>[\s\S]*?<\/a:tbl>/g, tbl => {
+      const n = (tbl.match(/<a:tr\b/g) || []).length, ti = n === 22 ? 0 : n === 7 ? 1 : -1;
+      if (ti < 0) return tbl;
+      let ri = -1;
+      tbl = tbl.replace(/<a:tr\b[^>]*>[\s\S]*?<\/a:tr>/g, tr => {
+        ri++; let ci = -1;
+        return tr.replace(/<a:tc\b[^>]*>[\s\S]*?<\/a:tc>/g, tc => { ci++; const e = by[ti].get(ri + '|' + ci); return e ? setTc(tc, e.text, e.header ? null : e.sz, !!e.right) : tc; });
+      });
+      return tbl.replace(/틸로포포/g, '탈로포포');
+    });
+  }
+  // 양식(pptx 바이트) + model → 채운 pptx (type: 'blob' | 'arraybuffer' | 'nodebuffer')
+  async function makePpt(JSZip, buf, md, type) {
+    const zip = await JSZip.loadAsync(buf);
+    const edits = pptEdits(md);
+    let done = 0;
+    for (const p of Object.keys(zip.files).filter(n => /^ppt\/slides\/slide\d+\.xml$/.test(n))) {
+      const xml = await zip.file(p).async('string');
+      if (!xml.includes('<a:tbl>')) continue;
+      zip.file(p, fillPptXml(xml, edits)); done++;
+    }
+    if (!done) throw new Error('PPT 양식에서 표를 찾지 못했어요');
+    return zip.generateAsync({ type: type || 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', compression: 'DEFLATE' });
+  }
+
+  const GM = { RATE, CATS, COURSES, buildTree, dateList, logIndex, savedAt, accFromDaily, accFromMain, model, snaps, cols8, ymAdd, rkParts, budget,
+               toMil, fmtInt, fmtPct, cellTexts, pptSz, pptEdits, setTc, fillPptXml, makePpt };
   if (typeof module !== 'undefined' && module.exports) module.exports = GM; else root.GM = GM;
 })(typeof window !== 'undefined' ? window : globalThis);

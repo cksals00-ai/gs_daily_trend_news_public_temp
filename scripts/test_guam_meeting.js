@@ -71,4 +71,18 @@ assert.strictEqual(GM.savedAt({}, {j: {value: 5, updated_at: '2026-12-10T00:00:0
 // 5) cols8
 const c8 = GM.cols8({bud: 945, fc: 524, otb: 479, ly: 607});
 assert.deepStrictEqual(c8.map(v => typeof v === 'number' ? Math.round(v * 1000) / 1000 : v), [945, 524, 479, -421, 0.554, 607, -83, -0.137]);
+
+// 6) PPT 칸
+const ed = GM.pptEdits(md);
+const at = (t, r, c) => (ed.find(e => e.t === t && e.r === r && e.c === c) || {}).text;
+assert.strictEqual(at(1, 3, 1), GM.fmtInt(mil(md.v['괌|계'].m1.bud)));           // 요약 괌 당월 목표
+assert.strictEqual(at(0, 2, 5), at(0, 3, 5));                                     // TOTAL = 괌
+assert.ok(!ed.some(e => e.t === 0 && e.r >= 18) && !ed.some(e => e.t === 1 && e.r === 6));   // 하이퐁 건드리지 않음
+assert.strictEqual(GM.fmtPct(0.554), '55%'); assert.strictEqual(GM.fmtPct(-0.137), '-14%'); assert.strictEqual(GM.fmtInt(-3850.4), '-3,850');
+assert.strictEqual(GM.fmtInt(-0.3), '0'); assert.strictEqual(GM.fmtPct(-0.004), '0%'); assert.strictEqual(GM.fmtInt(null), '-');
+assert.strictEqual(at(0, 0, 21), `${Number(ym.slice(5))}월 누계 예상 실적`); assert.strictEqual(at(1, 0, 17), `${Number(ym.slice(5))}월 누계`);
+assert.strictEqual(GM.pptSz('-4,482'), 800); assert.ok(GM.pptSz('-10,123') < 800);
+// 칸 XML: 빈 칸(문단 끝 서식만) → 글자 + 같은 서식, 크기만 바꿈
+const tc = '<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr algn="r"/><a:endParaRPr lang="en-US" sz="800"><a:latin typeface="대명체 보통"/></a:endParaRPr></a:p></a:txBody><a:tcPr marR="36000"/></a:tc>';
+assert.strictEqual(GM.setTc(tc, '1,234', 750, true), '<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr algn="r"/><a:r><a:rPr lang="en-US" sz="750"><a:latin typeface="대명체 보통"/></a:rPr><a:t>1,234</a:t></a:r><a:endParaRPr lang="en-US" sz="750"><a:latin typeface="대명체 보통"/></a:endParaRPr></a:p></a:txBody><a:tcPr marR="36000"/></a:tc>');
 console.log('OK guam-meeting');
