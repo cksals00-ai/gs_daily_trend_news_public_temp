@@ -220,7 +220,168 @@
     return zip.generateAsync({ type: type || 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', compression: 'DEFLATE' });
   }
 
+  // ── 엑셀 (수치정리 양식 3시트: 갑지 · 상세 · OB(USD)) — ExcelJS ──────────────────────
+  // 표 줄: PPT 아래 표와 같음. 하이퐁 줄은 빈칸(담당자가 직접 채움)
+  const XROWS = [{ name: '합계', rk: 'TOTAL|계', top: true }, { name: '괌', rk: '괌|계', top: true }, ...CATS.map(([r, nm]) => ({ name: nm, rk: `괌|${r}` }))]
+    .concat(...COURSES.map(c => [{ name: c, rk: `${c}|계`, top: true }, ...CATS.map(([r, nm]) => ({ name: nm, rk: `${c}|${r}` }))]))
+    .concat([{ name: '하이퐁', rk: null, top: true }, { name: '회원', rk: null }, { name: '여행사', rk: null }, { name: 'F&B', rk: null }]);
+  function colL(n) { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }
+  const WD = ['일', '월', '화', '수', '목', '금', '토'];
+  const dLabel = iso => `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}(${WD[new Date(iso + 'T00:00:00Z').getUTCDay()]})`;
+  const won = v => v == null || !isFinite(v) ? null : Math.round(v * RATE);
+
+  async function buildXlsx(ExcelJS, { md, snaps: sn }) {
+    const FONT = '대명체 보통';
+    const NUM = '#,##0,,', DLT = '#,##0,,;[Red]\\-#,##0,,', PCT = '0%;[Red]\\-0%;', USD = '#,##0';
+    const thin = { style: 'thin', color: { argb: 'FFBFBFBF' } }, BORDER = { top: thin, left: thin, bottom: thin, right: thin };
+    const HFILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF595959' } }, SUBFILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF2F2F2' } };
+    const wb = new ExcelJS.Workbook();
+    wb.calcProperties = { fullCalcOnLoad: true };
+    const base = md.asOf, baseLabel = dLabel(base);
+
+    function sheet(name, title, lastCol) {
+      const ws = wb.addWorksheet(name, { views: [{ state: 'frozen', xSplit: 3, ySplit: 5, topLeftCell: 'D6', activeCell: 'D6' }] });
+      ws.getColumn(1).width = 1.5; ws.getColumn(2).width = 3; ws.getColumn(3).width = 9;
+      for (let c = 4; c <= lastCol; c++) ws.getColumn(c).width = 8.5;
+      const t = ws.getCell(1, 2); t.value = title; t.font = { name: FONT, size: 11, bold: true };
+      const u = ws.getCell(1, lastCol); u.value = name === 'OB (USD)' ? '단위 : USD' : '단위 : 백만원 (환율 1,480원)'; u.font = { name: FONT, size: 9 }; u.alignment = { horizontal: 'right' };
+      const s = ws.getCell(2, 2); s.value = '대외비·관리자용'; s.font = { name: FONT, size: 9, bold: true };
+      ws.mergeCells(4, 2, 5, 3);
+      const g = ws.getCell(4, 2); g.value = '구  분';
+      return ws;
+    }
+    function hdr(ws, r1, c1, r2, c2, text) {
+      if (r2 > r1 || c2 > c1) ws.mergeCells(r1, c1, r2, c2);
+      ws.getCell(r1, c1).value = text;
+    }
+    function styleHeader(ws, lastCol) {
+      for (let r = 4; r <= 5; r++) for (let c = 2; c <= lastCol; c++) {
+        const x = ws.getCell(r, c);
+        x.font = { name: FONT, size: 7, bold: true, color: { argb: 'FFFFFFFF' } }; x.fill = HFILL; x.border = BORDER;
+        x.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+      }
+      ws.getRow(4).height = 15; ws.getRow(5).height = 15;
+    }
+    function nameCells(ws, r, x) {
+      if (x.top) { ws.mergeCells(r, 2, r, 3); ws.getCell(r, 2).value = x.name; }
+      else ws.getCell(r, 3).value = x.name;
+      for (const c of [2, 3]) { const y = ws.getCell(r, c); y.font = { name: FONT, size: 8, bold: !!x.top }; y.border = BORDER; y.alignment = { vertical: 'middle', horizontal: 'left', indent: x.top ? 0 : 1 }; }
+    }
+    function put(ws, r, c, v, fmt, bold) {
+      const x = ws.getCell(r, c);
+      if (v != null) x.value = v;
+      x.numFmt = fmt; x.font = { name: FONT, size: 9, bold: !!bold }; x.border = BORDER; x.alignment = { horizontal: 'right', vertical: 'middle' };
+    }
+    const f = formula => ({ formula });
+    function finishRow(ws, r, x, lastCol) {
+      if (x.top && x.rk) for (let c = 2; c <= lastCol; c++) ws.getCell(r, c).fill = SUBFILL;
+    }
+
+    // 1) 갑지 — 당월 · 익월 · 누계 × 목표·FCST·OTB·比증감·달성률·전년·증감·증감률
+    {
+      const last = 3 + 24;
+      const ws = sheet('주간회의자료 갑지 (보고용)', `괌 해외 실적 현황 — 기준일 ${Number(base.slice(5, 7))}/${Number(base.slice(8, 10))}`, last);
+      [md.label.m1, md.label.m2, md.label.ytd].forEach((lab, bi) => {
+        const s = 4 + bi * 8;
+        hdr(ws, 4, s, 4, s + 7, lab);
+        ['목표', 'FCST', 'OTB', '比증감', '달성률', '전년', '증감', '증감률'].forEach((h, k) => { ws.getCell(5, s + k).value = h; });
+      });
+      styleHeader(ws, last);
+      XROWS.forEach((x, k) => {
+        const r = 6 + k;
+        nameCells(ws, r, x);
+        const v = x.rk && md.v[x.rk];
+        ['m1', 'm2', 'ytd'].forEach((b, bi) => {
+          const s = 4 + bi * 8, D = colL(s), E = colL(s + 1), I = colL(s + 5);
+          const blk = v ? v[b] : {};
+          put(ws, r, s, v ? won(blk.bud) : null, NUM, x.top);
+          put(ws, r, s + 1, v ? won(blk.fc) : null, NUM, x.top);
+          put(ws, r, s + 2, v ? won(blk.otb) : null, NUM, x.top);
+          put(ws, r, s + 3, v ? f(`IFERROR(${E}${r}-${D}${r},"")`) : null, DLT, x.top);
+          put(ws, r, s + 4, v ? f(`IFERROR(1+(${E}${r}-${D}${r})/ABS(${D}${r}),"")`) : null, PCT, x.top);
+          put(ws, r, s + 5, v ? won(blk.ly) : null, NUM, x.top);
+          put(ws, r, s + 6, v ? f(`IFERROR(${E}${r}-${I}${r},"")`) : null, DLT, x.top);
+          put(ws, r, s + 7, v ? f(`IFERROR((${E}${r}-${I}${r})/ABS(${I}${r}),"")`) : null, PCT, x.top);
+        });
+        finishRow(ws, r, x, last);
+      });
+    }
+
+    // 2) 상세 — 전월·당월·익월·익익월 × 목표·FCST·比증감·달성률·[날짜 OTB·증감]×N·전년·증감·증감률·전년 동기간·동기간 증감
+    {
+      const N = sn.idx.length, W_ = 9 + 2 * N, last = 3 + 4 * W_;
+      const ws = sheet('주간회의자료 상세', `괌 해외 실적 상세 — 기준일 ${baseLabel} · 날짜별 OTB(그날 하루 끝)`, last);
+      const tags = ['전월', '당월', '익월', '익익월'];
+      sn.months.forEach((ym, bi) => {
+        const s = 4 + bi * W_;
+        hdr(ws, 4, s, 4, s + W_ - 1, `${Number(ym.slice(5))}월 (${tags[bi]})`);
+        const heads = ['목표', 'FCST', '比증감', '달성률'];
+        sn.dates.forEach(d => heads.push(dLabel(d), '증감'));
+        heads.push('전년', '증감', '증감률', `동기간 (작년 ${Number(base.slice(5, 7))}/${Number(base.slice(8, 10))})`, '동기간 증감');
+        heads.forEach((h, k) => { ws.getCell(5, s + k).value = h; });
+      });
+      styleHeader(ws, last);
+      XROWS.forEach((x, k) => {
+        const r = 6 + k;
+        nameCells(ws, r, x);
+        sn.months.forEach((ym, bi) => {
+          const s = 4 + bi * W_, A = colL(s), B = colL(s + 1);
+          const blk = x.rk ? sn.block(ym, x.rk) : {};
+          put(ws, r, s, x.rk ? won(blk.bud) : null, NUM, x.top);
+          put(ws, r, s + 1, x.rk ? won(blk.fc) : null, NUM, x.top);
+          put(ws, r, s + 2, x.rk ? f(`IFERROR(${B}${r}-${A}${r},"")`) : null, DLT, x.top);
+          put(ws, r, s + 3, x.rk ? f(`IFERROR(1+(${B}${r}-${A}${r})/ABS(${A}${r}),"")`) : null, PCT, x.top);
+          sn.idx.forEach((di, j) => {
+            const c = s + 4 + 2 * j, cur = colL(c), nxt = colL(c + 2);
+            const o = x.rk ? won(sn.otb(ym, x.rk, di)) : null;
+            put(ws, r, c, o, NUM, x.top);
+            const hasNext = j < N - 1 && x.rk && sn.otb(ym, x.rk, sn.idx[j + 1]) != null && o != null;
+            put(ws, r, c + 1, hasNext ? f(`IFERROR(${cur}${r}-${nxt}${r},"")`) : null, DLT, x.top);
+          });
+          const L = s + 4 + 2 * N, LY = colL(L);
+          put(ws, r, L, x.rk ? won(blk.ly) : null, NUM, x.top);
+          put(ws, r, L + 1, x.rk ? f(`IFERROR(${B}${r}-${LY}${r},"")`) : null, DLT, x.top);
+          put(ws, r, L + 2, x.rk ? f(`IFERROR((${B}${r}-${LY}${r})/ABS(${LY}${r}),"")`) : null, PCT, x.top);
+          const lo = x.rk ? won(blk.lyOtb) : null, ot = x.rk ? won(blk.otb) : null;
+          put(ws, r, L + 3, lo, NUM, x.top);
+          put(ws, r, L + 4, lo != null && ot != null ? (sn.dates[0] === base ? f(`IFERROR(${colL(s + 4)}${r}-${colL(L + 3)}${r},"")`) : ot - lo) : null, DLT, x.top);
+        });
+        finishRow(ws, r, x, last);
+      });
+    }
+
+    // 3) OB (USD) — 달 × (괌 계·회원·홈페이지·여행사·일본) 줄, 날짜마다 TOTAL·망길라오·탈로포포 (USD 정수)
+    {
+      const N = sn.idx.length, last = 3 + 3 * N;
+      const ws = sheet('OB (USD)', `괌 날짜별 온북(OTB) — 그날 하루 끝 · 기준일 ${baseLabel}`, last);
+      sn.dates.forEach((d, j) => {
+        const s = 4 + 3 * j;
+        hdr(ws, 4, s, 4, s + 2, dLabel(d));
+        ['TOTAL', '망길라오', '탈로포포'].forEach((h, k) => { ws.getCell(5, s + k).value = h; });
+      });
+      styleHeader(ws, last);
+      let r = 6;
+      for (const ym of sn.months) {
+        const lines = [['괌 계', '계'], ...CATS.map(([cr, nm]) => [nm, String(cr)])];
+        ws.mergeCells(r, 2, r + lines.length - 1, 2);
+        const m = ws.getCell(r, 2); m.value = `${Number(ym.slice(5))}월`;
+        lines.forEach(([nm, k], li) => {
+          const top = li === 0;
+          const n = ws.getCell(r, 3); n.value = nm; n.font = { name: FONT, size: 8, bold: top }; n.border = BORDER;
+          const b = ws.getCell(r, 2); b.font = { name: FONT, size: 8, bold: true }; b.border = BORDER; b.alignment = { vertical: 'middle', horizontal: 'center' };
+          sn.idx.forEach((di, j) => {
+            const s = 4 + 3 * j;
+            [`괌|${k}`, `망길라오|${k}`, `탈로포포|${k}`].forEach((rk, q) => { const v = sn.otb(ym, rk, di); put(ws, r, s + q, v == null ? null : Math.round(v), USD, top); });
+          });
+          if (top) for (let c = 3; c <= last; c++) ws.getCell(r, c).fill = SUBFILL;
+          r++;
+        });
+      }
+    }
+    return wb.xlsx.writeBuffer();
+  }
+
   const GM = { RATE, CATS, COURSES, buildTree, dateList, logIndex, savedAt, accFromDaily, accFromMain, model, snaps, cols8, ymAdd, rkParts, budget,
-               toMil, fmtInt, fmtPct, cellTexts, pptSz, pptEdits, setTc, fillPptXml, makePpt };
+               toMil, fmtInt, fmtPct, cellTexts, pptSz, pptEdits, setTc, fillPptXml, makePpt, XROWS, colL, dLabel, buildXlsx };
   if (typeof module !== 'undefined' && module.exports) module.exports = GM; else root.GM = GM;
 })(typeof window !== 'undefined' ? window : globalThis);
