@@ -224,6 +224,67 @@ def build_pace(by_ym, keep, calc_ws, months, as_of, cm):
             }}
 
 
+MEETING_NAME = 'guam_golf_meeting.json'
+MEETING_DAYS = 60
+MEETING_LY_ROWS = (12, 16, 21, 22, 39, 40, 47)      # 작년 같은 날 온북·작년 마감 — 배수(구분 행·아웃바운드)·전년 동기간(회의 묶음)
+MEETING_TY_ROWS = [r for r in ROWS if r == 12 or 15 <= r <= 57 or r in EXTRA_AGENCY_ROWS]   # 아웃바운드 한국·일본 갈래
+
+
+def build_meeting(by_ym, keep, calc_ws, as_of):
+    """주간회의자료 탭 — 최근 60일 날짜별 하루 끝 온북(행별) + 작년 같은 날 온북.
+    build_pace 와 같은 계산(SheetCalc · active_at), 점만 날짜별. 날짜마다 그 달 −1 ~ +3 달만 계산
+    (회의 표 = 전월~익익월 — 기준월을 익월로 바꿔도 다 있게)."""
+    cut = lambda d: datetime(d.year, d.month, d.day, 23, 59, 59)
+    dates = [as_of - timedelta(days=k) for k in range(MEETING_DAYS - 1, -1, -1)]
+    first, last = ym_shift(f'{dates[0]:%Y-%m}', -1), ym_shift(f'{as_of:%Y-%m}', 3)
+    months, ym = [], first
+    while ym <= last:
+        months.append(ym); ym = ym_shift(ym, 1)
+
+    def calc(rows, m, pred, sel):
+        sc = SheetCalc(calc_ws, m, agg_of(rows, keep, pred), statics=False)
+        out = {}
+        for course, C in COLS.items():
+            v = {r: [sc(f"{C['ap']}{r}") or 0.0, sc(f"{C['ar']}{r}") or 0.0] for r in sel}
+            for dst, srcs in MERGE_ROWS.items():          # J&J 이전 거래처명 → 현재 행 (화면과 같게)
+                for s_ in srcs:
+                    if dst in v and s_ in v:
+                        v[dst] = [v[dst][0] + v[s_][0], v[dst][1] + v[s_][1]]; v[s_] = [0.0, 0.0]
+            out[course] = v
+        return out
+
+    pr = lambda v: [round(v[0]), round(v[1], 2)]          # 인원 정수 · 매출 센트까지(guam_golf.json 과 같은 자리)
+    n = len(dates)
+    recs = {}
+    for ym in months:
+        m = int(ym[5:])
+        ty_rows, ly_rows = by_ym.get(ym, []), by_ym.get(ym_shift(ym, -12), [])
+        if not ty_rows and not ly_rows:
+            continue
+        fin_ly = calc(ly_rows, m, lambda r: not r['cancelled'], MEETING_LY_ROWS)
+        for i, d in enumerate(dates):
+            dym = f'{d:%Y-%m}'
+            if not (ym_shift(dym, -1) <= ym <= ym_shift(dym, 3)):
+                continue
+            ty_v = calc(ty_rows, m, lambda r, t=cut(d): active_at(r, t), MEETING_TY_ROWS)
+            ly_v = calc(ly_rows, m, lambda r, t=cut(_ly_day(d)): active_at(r, t), MEETING_LY_ROWS)
+            for course in COLS:
+                for r in MEETING_TY_ROWS:
+                    rec = recs.setdefault((ym, course, r), {'month': ym, 'course': course, 'row': r, 'ty': [None] * n})
+                    rec['ty'][i] = pr(ty_v[course][r])
+                    if r in MEETING_LY_ROWS:
+                        rec.setdefault('ly', [None] * n)[i] = pr(ly_v[course][r])
+        for course in COLS:
+            for r in MEETING_LY_ROWS:
+                if (ym, course, r) in recs:
+                    recs[(ym, course, r)]['lyFinal'] = pr(fin_ly[course][r])
+    rows_out = [x for x in recs.values()
+                if any(v and (v[0] or v[1]) for v in x['ty'] + x.get('ly', [])) or any(x.get('lyFinal') or [])]
+    return {'dates': [str(d) for d in dates], 'months': months, 'rows': rows_out,
+            'rules': {'ty': '각 날짜 하루 끝(23:59) 온북 — 예약 생성·취소 시각으로 다시 계산(지금 자료 기준, 그 뒤 고쳐진 예약은 고쳐진 대로). 마지막 날 = 추출 시각까지',
+                      'ly': '작년 같은 날 온북 · 작년 마감 = 작년 같은 달 최종(취소 제외)'}}
+
+
 def order_metas(metas, idx, months):
     """SORT_PARENTS 의 바로 아래 거래처를 그 달(들) 실적 합 큰 순으로 — 나머지 순서는 엑셀 양식 그대로."""
     def tot(row):
@@ -733,6 +794,10 @@ def main():
     pace.update({'asOf': str(as_of), 'extractedAt': f'{extracted:%Y-%m-%d %H:%M}', 'builtAt': built_at, 'liveMonths': live_months, 'curMonth': cm,
                  'rowsMeta': [{k: m[k] for k in ('row', 'ko', 'depth', 'parent', 'leaf', 'dup', 'merged') if k in m} for m in rows_meta]})
     (a.out_dir / PACE_NAME).write_text(json.dumps(pace, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+    # 주간회의자료 탭 — 최근 60일 날짜별 하루 끝 온북 (기준일 고르기·날짜별 OTB 표)
+    meeting = build_meeting(by_ym, keep, feb, as_of)
+    meeting.update({'asOf': str(as_of), 'extractedAt': f'{extracted:%Y-%m-%d %H:%M}', 'builtAt': built_at})
+    (a.out_dir / MEETING_NAME).write_text(json.dumps(meeting, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     data['excelMap'] = finish_excel(a.out_dir / XLSX_NAME, idx, rows_meta, live_months, as_of, extracted, t_d1, t_d7,
                                     data['pmMonths'], status, mult_rows, rate_rows, pace=pace)
     (a.out_dir / 'guam_golf.json').write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')

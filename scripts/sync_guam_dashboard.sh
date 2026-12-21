@@ -3,7 +3,7 @@
 #   일정(2026-12-18~): Codex 가 07:30 골프매니저 3개 받기·하루치 폴더 → 여기서 07:35~07:55 5분마다 확인해 8시 전 반영,
 #   예비 10:40·13:10. 새 자료가 이미 배포돼 있으면 아무것도 안 하고 끝난다(강제 재생성 = FORCE=1).
 #   원천: ~/Documents/SONO_GUAM_DB/05_analysis/daily_partner/<가장 최근 날짜>/ (예약 내보내기 3개 + 예약 이력 DB)
-#   산출: docs/data/guam/guam_golf.json · guam_golf_daily.json(일별 추이) · guam_golf_pace.json(주별 예약 추이·리드타임) · guam_jj_split.json(J&J 구조 변경 성과) · 괌_DAILY_ON_BOOK_STATUS.xlsx (화면 = 엑셀 같은 수식)
+#   산출: docs/data/guam/guam_golf.json · guam_golf_daily.json(일별 추이) · guam_golf_pace.json(주별 예약 추이·리드타임) · guam_golf_meeting.json(주간회의자료 날짜별 온북) · guam_jj_split.json(J&J 구조 변경 성과) · 괌_DAILY_ON_BOOK_STATUS.xlsx (화면 = 엑셀 같은 수식)
 #   환율은 1,480원 고정(화면·PPT 동일) — 하나은행 환율 자동 반영은 2026-12-09 사용자 요청으로 뺐다.
 #   바뀐 게 있을 때만 그 두 파일을 커밋·푸시한다. [skip ci] 를 붙이지 않는다 → 푸시 즉시 배포.
 set -u
@@ -14,7 +14,7 @@ LOG_FILE="$PROJECT_ROOT/logs/guam_sync.log"
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG_FILE"; }
 PY="${GUAM_SYNC_PYTHON:-/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12}"
 [ -x "$PY" ] || PY="$(command -v python3.12 || command -v python3)"
-FILES=(docs/data/guam/guam_golf.json docs/data/guam/guam_golf_daily.json docs/data/guam/guam_golf_pace.json docs/data/guam/guam_jj_split.json "docs/data/guam/괌_DAILY_ON_BOOK_STATUS.xlsx")
+FILES=(docs/data/guam/guam_golf.json docs/data/guam/guam_golf_daily.json docs/data/guam/guam_golf_pace.json docs/data/guam/guam_golf_meeting.json docs/data/guam/guam_jj_split.json "docs/data/guam/괌_DAILY_ON_BOOK_STATUS.xlsx")
 
 log "=== 괌 온북 갱신 시작 ==="
 SRC_DIR="$HOME/Documents/SONO_GUAM_DB/05_analysis/daily_partner"
