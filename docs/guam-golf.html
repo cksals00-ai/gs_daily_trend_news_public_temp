@@ -229,6 +229,7 @@ table.pm td.fcv{color:var(--gold);font-weight:600}
   </main>
 </div>
 
+<script src="./js/guam-meeting.js"></script>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -561,7 +562,7 @@ function renderRefs(){
 }
 
 function renderSide(){
-  if (D) $('ppt-note').textContent = `${ymLabel(S.ym)}${S.ym === D.asOf.slice(0, 7) ? ' 누계' : ''}·${ymLabel(S.ym)}·${Number(nextYm(S.ym).slice(5))}월 · 백만원(1,480원) · 저장 FCST 반영`;
+  if (D) $('ppt-note').textContent = `회의 PPT 4장 양식(당월·익월·누계) · ${Number(S.ym.slice(5))}월·${Number(nextYm(S.ym).slice(5))}월 · 백만원 · 저장 FCST 반영`;
   const years = [...new Set(D.months.map(m => m.slice(0, 4)))];
   const y = S.ym.slice(0, 4);
   $('sel-year').innerHTML = years.map(v => `<button type="button" data-v="${v}" aria-pressed="${v === y}">${v}년</button>`).join('');
@@ -919,85 +920,19 @@ async function downloadExcel(btn){
   } finally { btn.disabled = false; btn.innerHTML = label; }
 }
 
-// PPT: 주간회의 양식(표 2개)에 숫자를 채운다 — 단위 백만원(1,480원), 숫자 7pt(넘치면 칸마다 더 작게)
-const PPT_ADV = {'0':572,'1':572,'2':572,'3':572,'4':572,'5':572,'6':572,'7':572,'8':582,'9':572,',':256,'.':256,'-':392,'+':500,'%':828};
-function pptSz(t){
-  for (const sz of [7, 6.5, 6, 5.5]) { let w = 0; for (const ch of t) w += PPT_ADV[ch] || 600; if (w * sz / 1000 <= 25) return Math.round(sz * 100); }
-  return 500;
-}
-const mil = v => v == null ? null : v * RATE / 1e6;
-function p1(v){ if (v == null || !isFinite(v)) return ''; const r = Math.round(v * 10) / 10; return (r === 0 ? 0 : r).toLocaleString('en-US', {minimumFractionDigits: 1, maximumFractionDigits: 1}); }
-function pp(v, sign){ if (v == null || !isFinite(v)) return ''; const p = v * 100, a = Math.abs(p); const s = a >= 100 ? String(Math.round(p)) : (Math.round(p * 10) / 10).toFixed(1); return (sign && p > 0 ? '+' : '') + s + '%'; }
-function pptBlock(ym, cs, row){
-  const sum = f => { let s = 0, any = false; for (const c of cs) { const v = cell(ym, c, row)[f]; if (v != null) { s += v; any = true; } } return any ? s : null; };
-  let F = 0, anyF = false; for (const c of cs) { const v = fcOne(ym, c, row); if (v != null) { F += v; anyF = true; } }
-  return {bud: sum('budgetRev'), fc: anyF ? F : null, otb: sum('actRev'), d7: sum('d7Rev'), ly: sum('lyRev'), mtd: sum('mtdRev'), lyMtd: sum('lyMtdRev')};
-}
-const sub = (a, b) => a == null || b == null ? null : a - b;
-const dash = v => v === '' || v == null ? '-' : v;   // 값이 없는 칸은 '-' (빈칸 없이)
-function pptMonth(b){   // 목표 | FCST | OTB | 증감(1주) | 달성률(FCST/목표) | 전년 | 증감(FCST−전년) | 증감률
-  return [p1(mil(b.bud)), p1(mil(b.fc)), p1(mil(b.otb)), p1(mil(sub(b.otb, b.d7))), b.bud ? pp(b.fc / b.bud) : '', p1(mil(b.ly)), p1(mil(sub(b.fc, b.ly))), b.ly ? pp(b.fc / b.ly - 1, true) : ''].map(dash);
-}
-function pptMtd(b){    // 누계: 목표·FCST·주간 증감·달성률은 해당 없음('-') | OTB(이용 실적) | 전년 | 증감 | 증감률
-  return ['-', '-', p1(mil(b.mtd)), '-', '-', p1(mil(b.lyMtd)), p1(mil(sub(b.mtd, b.lyMtd))), b.lyMtd ? pp(b.mtd / b.lyMtd - 1, true) : ''].map(dash);
-}
+// PPT: 회의 PPT 4장 「3. 해외 실적 현황」 양식 — 「주간회의자료」 탭과 같은 공용 모듈(js/guam-meeting.js)
+//   당월·익월·당월 누계 × 목표·FCST·OTB·증감·달성률·전년·증감·증감률, 백만원(1,480원) · FCST = 이 화면 FCST(저장값·입력 중 값 포함), 하이퐁 줄은 빈칸
 function nextYm(ym){ const [y, m] = ym.split('-').map(Number); return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`; }
-// 표에 넣을 내용: {t: 표 순서(0=아래 큰 표, 1=위 요약 표), r, c, text, sz}
-function pptEdits(m1){
-  const m2 = nextYm(m1), cur = m1 === D.asOf.slice(0, 7), has2 = D.months.includes(m2);
-  const B = ['망길라오', '탈로포포'], one = c => [c];
-  const blocks = (cs, row) => [cur ? pptMtd(pptBlock(m1, cs, row)) : Array(8).fill('-'), pptMonth(pptBlock(m1, cs, row)), has2 ? pptMonth(pptBlock(m2, cs, row)) : Array(8).fill('-')];
-  const out = [];
-  const put = (t, r, c0s, cs, row) => blocks(cs, row).forEach((vals, bi) => vals.forEach((v, i) => out.push({t, r, c: c0s[bi] + i, text: v, sz: pptSz(v), right: true})));
-  const M1 = Number(m1.slice(5)), M2 = Number(m2.slice(5));
-  // 위 요약 표(7행×25열): 괌 / 망길라오 / 탈로포포
-  [[3, B], [4, one('망길라오')], [5, one('탈로포포')]].forEach(([r, cs]) => put(1, r, [1, 9, 17], cs, 11));
-  [[1, `${M1}월 누계`], [9, `${M1}월`], [17, `${M2}월`]].forEach(([c, t]) => out.push({t: 1, r: 0, c, text: t, header: true}));
-  // 아래 큰 표(22행×29열): 괌·망길라오·탈로포포 × 합계·회원·홈페이지·여행사·일본
-  const cats = [11, 16, 21, 22, 39];
-  [[3, B], [8, one('망길라오')], [13, one('탈로포포')]].forEach(([r0, cs]) => cats.forEach((row, i) => put(0, r0 + i, [5, 13, 21], cs, row)));
-  [[5, `${M1}월 누계`], [13, `${M1}월`], [21, `${M2}월`]].forEach(([c, t]) => out.push({t: 0, r: 0, c, text: t, header: true}));
-  return out;
-}
-function setTc(tc, text, sz, right){
-  if (right) tc = tc.replace(/<a:tcPr\b[^>]*>/, t => /\smarR="/.test(t) ? t.replace(/\smarR="\d+"/, ' marR="18288"') : t.replace('<a:tcPr', '<a:tcPr marR="18288"'));
-  return tc.replace(/<a:p>([\s\S]*?)<\/a:p>/, (all, inner) => {
-    let pPr = (inner.match(/<a:pPr\b[^>]*\/>|<a:pPr\b[^>]*>[\s\S]*?<\/a:pPr>/) || [''])[0];
-    if (right) pPr = !pPr ? '<a:pPr algn="r"/>' : /\salgn="/.test(pPr) ? pPr.replace(/\salgn="\w+"/, ' algn="r"') : pPr.replace('<a:pPr', '<a:pPr algn="r"');
-    const end = (inner.match(/<a:endParaRPr\b[^>]*\/>|<a:endParaRPr\b[^>]*>[\s\S]*?<\/a:endParaRPr>/) || [''])[0];
-    let rPr = (inner.match(/<a:rPr\b[^>]*\/>|<a:rPr\b[^>]*>[\s\S]*?<\/a:rPr>/) || [''])[0];
-    if (!rPr) rPr = end ? end.replace(/^<a:endParaRPr/, '<a:rPr').replace(/<\/a:endParaRPr>$/, '</a:rPr>') : '<a:rPr lang="ko-KR"/>';
-    const fix = x => !sz || !x ? x : /\ssz="\d+"/.test(x) ? x.replace(/\ssz="\d+"/, ` sz="${sz}"`) : x.replace(/^<a:(rPr|endParaRPr)/, `<a:$1 sz="${sz}"`);
-    rPr = fix(rPr.replace(/\s(dirty|err)="\d"/g, ''));
-    return `<a:p>${pPr}${text === '' ? '' : `<a:r>${rPr}<a:t>${xe(text)}</a:t></a:r>`}${fix(end)}</a:p>`;
-  });
-}
-function fillPptXml(xml, edits){
-  const by = [new Map(), new Map()];
-  for (const e of edits) by[e.t].set(e.r + '|' + e.c, e);
-  let ti = -1;
-  return xml.replace(/<a:tbl>[\s\S]*?<\/a:tbl>/g, tbl => {
-    ti++;
-    if (ti > 1) return tbl;
-    let ri = -1;
-    tbl = tbl.replace(/<a:tr\b[^>]*>[\s\S]*?<\/a:tr>/g, tr => {
-      ri++; let ci = -1;
-      return tr.replace(/<a:tc\b[^>]*>[\s\S]*?<\/a:tc>/g, tc => { ci++; const e = by[ti].get(ri + '|' + ci); return e ? setTc(tc, e.text, e.header ? null : e.sz, !!e.right) : tc; });
-    });
-    return tbl.replace(/틸로포포/g, '탈로포포');
-  });
-}
 async function downloadPpt(btn){
   const label = btn.innerHTML; btn.disabled = true; btn.innerHTML = 'PPT 만드는 중…';
   try {
     const JSZip = await loadZip();
-    const buf = await fetch(`data/guam/guam_weekly_template.pptx?v=${D.asOf.replace(/-/g, '')}`).then(r => { if (!r.ok) throw new Error('PPT 양식을 받지 못했어요'); return r.arrayBuffer(); });
-    const zip = await JSZip.loadAsync(buf);
-    const path = 'ppt/slides/slide1.xml';
-    const xml = await zip.file(path).async('string');
-    zip.file(path, fillPptXml(xml, pptEdits(S.ym)));
-    const blob = await zip.generateAsync({type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', compression: 'DEFLATE'});
-    saveBlob(blob, `괌_주간회의_${ymLabel(S.ym).replace(/\s/g, '')}_${D.asOf}.pptx`);
+    const [TG, buf] = await Promise.all([
+      fetch(`data/guam/guam_meeting_targets.json?t=${Date.now()}`).then(r => r.ok ? r.json() : null).catch(() => null),   // 26년 누계 목표·전년(없으면 '-')
+      fetch(`data/guam/guam_meeting_template.pptx?v=${D.asOf.replace(/-/g, '')}`).then(r => { if (!r.ok) throw new Error('PPT 양식을 받지 못했어요'); return r.arrayBuffer(); }),
+    ]);
+    const md = GM.model({D, T: TG, acc: GM.accFromMain({D, fcOne}), viewYm: S.ym, asOfLabel: D.asOf});
+    saveBlob(await GM.makePpt(JSZip, buf, md), `괌_주간회의_${md.label.m1}_${D.asOf}.pptx`);
   } catch (e) {
     alert('PPT를 만들지 못했어요: ' + e.message);
   } finally { btn.disabled = false; btn.innerHTML = label; }
